@@ -1,95 +1,96 @@
 
-Botcoin — Trading System с ML-фильтром и прогнозом 4-й свечи
+Botcoin — Trading System with ML Filtering and 4th Candle Forecasting
+[English](README.md) | [Русский](README.ru.md)
+A trading system for Binance Futures implementing a short-only strategy on downward momentum impulses. A daily trend filter (EMA5) combined with two KF bots detects dump patterns, a LightGBM classifier filters out low-confidence signals, a 4th-candle regressor (c4_regressor) calculates price targets and moves the stop-loss to breakeven, and a Rust microservice executes orders with built-in risk protection.
 
-Торговая система для Binance Futures (SHORT-стратегия на импульсах падения). Фильтр дневного тренда EMA5 + два KF-бота ищут паттерн слива, LightGBM-классификатор отсеивает неуверенные сигналы, регрессор 4-й свечи (c4_regressor) рассчитывает цель и переводит стоп в безубыток, а микросервис на Rust исполняет ордера с защитой.
+How the Pipeline Works (3 Stages)
 
-Как работает конвейер (3 этапа)
+1. Stage 1 — Global Daily Trend (EMA5):
+	• Trading is permitted only when a confirmed daily downtrend is active (Close < EMA5 and EMA5 is sloping downward).
+2. Stage 2 — KF Coefficient Cascade (1D → 1H → 15M):
+	• Two independent algorithms (OTH and OLD) analyze closed candles for BTCUSDT (1d, 1h, 15m) and ETHUSDT (15m), evaluating candle bodies, wicks, volume, and price drops.
+	• The cascade selects the entry timeframe (1d / 1h / 15m), validates the signal candle c3 (lower wick ≤ 0.5%, body ≥ 0.05%, 15m volume > 120 BTC), and prevents overlapping trades.
+3. Stage 3 — ML Filtering & 4th Candle Forecast (c4*):
+	• A persistent background Python ML server (ml_server.py, port 5001) evaluates take-profit probability (LightGBM).
+	• ML Entry: probability_tp >= 0.80.
+	• RSI(7) Fallback: Within the gray zone [0.82, 0.85), an additional RSI(7) > 15 check is performed.
+	• c4_regressor.pkl Regressor: Forecasts the range of the upcoming 4th candle (open, high, low, close), renders it on the dashboard, and sends the target low (fc_Low) to Rust to trigger breakeven protection.
 
-1. Этап 1 — Глобальный дневной тренд (EMA5):
-	• Торговля разрешена только при подтверждённом нисходящем дневном тренде (Close < EMA5 и EMA5 снижается).
-2. Этап 2 — Каскад коэффициентов KF (1D → 1H → 15M):
-	• Два независимых алгоритма (OTH и OLD) анализируют закрытые свечи BTCUSDT (1d, 1h, 15m) и ETHUSDT (15m) по телам, теням, объёмам и проливам.
-	• Каскад выбирает режим входа (1d / 1h / 15m), проверяет форму сигнальной свечи c3 (нижний фитиль ≤ 0.5%, тело ≥ 0.05%, объём 15m > 120 BTC) и блокирует наложение сделок.
-3. Этап 3 — ML-фильтрация и прогноз 4-й свечи (c4*):
-	• Постоянный фоновый Python ML-сервер (ml_server.py, порт 5001) оценивает вероятность достижения цели (LightGBM).
-	• Вход по ML: probability_tp >= 0.80.
-	• Добор по RSI(7): в серой зоне [0.82, 0.85) дополнительно проверяется RSI(7) > 15.
-	• Регрессор c4_regressor.pkl: предсказывает коридор следующей 4-й свечи (open, high, low, close), выводит её на дашборд и передаёт целевой минимум fc_Low в Rust для перевода стопа в безубыток.
+Backtest Results (2025–2026)
 
-Результаты бэктеста (2025–2026 гг.)
+Tested on historical data from 2025-01-01 → 2026-10-08 UTC (initial balance $100, fixed $100 stake per trade, no compounding):
+• Total Trades: 66 (1h: 31 trades, 15m: 35 trades)
+• Closed via Trailing Stop (TRAIL): 31
+• Saved at Breakeven via 4th Candle (BE_C4): 30
+• Stop-Loss (SL -1.0%): 3
+• Closed by Timeout (TIMEOUT): 2
+• Winrate (net of fees): 93.94%
+• Profit Factor: 3.74
+• Max Drawdown from Peak: -$55.00 (11.0%)
+• Net Profit (Market orders, 0.10% fee): +$544.36 (final balance $644.36)
+• Net Profit (Limit orders, 0.04% fee): +$733.06 (final balance $833.06)
 
-Тест на исторических данных 2025-01-01 → 2026-10-08 UTC (стартовый депозит $100, фиксированная ставка $100 на сделку, без реинвестирования):
-• Всего сделок: 66 (1h: 31 сделка, 15m: 35 сделок)
-• Закрыто по трейлингу (TRAIL): 31
-• Спасено в безубыток по 4-й свече (BE_C4): 30
-• Стоп-лосс (SL -1.0%): 3
-• Выход по времени (TIMEOUT): 2
-• Винрейт (после вычета комиссий): 93.94%
-• Профит-фактор: 3.74
-• Максимальная просадка от пика: -$55.00 (11.0%)
-• Чистая прибыль (рыночные ордера, комиссия 0.10%): +$544.36 (итоговый баланс $644.36)
-• Чистая прибыль (лимитные ордера, комиссия 0.04%): +$733.06 (итоговый баланс $833.06)
+Risk Management & Rust Executor
 
-Управление рисками и Rust-исполнитель
+• Stop-Loss: Fixed +1.0% above entry price (STOP_MARKET, workingType=MARK_PRICE). If placing the stop-loss fails, Rust immediately closes the position.
+• 4th Candle Breakeven (BE_C4): A background watcher in Rust polls the price every 400 ms; once the predicted 4th-candle low (be_trigger_percent) is touched, the initial SL is canceled and a new STOP_MARKET is placed at -0.11% from entry (fully covering market order fees).
+• Trailing Stop by Timeframe:
+	• 15m (50x leverage): activation -0.30%, callback 0.12%
+	• 1h (45x leverage): activation -0.40%, callback 0.20%
+	• 1d (45x leverage): activation -0.80%, callback 0.50%
+• Duplicate Protection: Active position checks (positionRisk) and 24-hour idempotency via idempotency_key.
 
-• Stop Loss: фиксированный +1.0% выше цены входа (STOP_MARKET, workingType=MARK_PRICE). При сбое выставления SL Rust немедленно закрывает позицию.
-• Безубыток по 4-й свече (BE_C4): фоновый контроллер в Rust каждые 400 мс отслеживает цену; при касании предсказанного минимума 4-й свечи (be_trigger_percent) старый стоп отменяется и выставляется новый STOP_MARKET на -0.11% от входа (полностью перекрывая комиссию рыночного ордера).
-• Trailing Stop по режиму:
-	• 15m (плечо 50x): активация -0.30%, callback 0.12%
-	• 1h (плечо 45x): активация -0.40%, callback 0.20%
-	• 1d (плечо 45x): активация -0.80%, callback 0.50%
-• Защита от дублей: проверка открытых позиций (positionRisk) и идемпотентность по idempotency_key (24 часа).
+Tech Stack
 
-Стек технологий
+• Backend & Dashboard: PHP 8.2, Laravel 12
+• Order Executor: Rust 1.90 (axum, tokio, reqwest)
+• ML Server & Models: Python 3.13 (LightGBM, scikit-learn, pandas, joblib)
+• Database: MariaDB 10.4
+• Infrastructure: Docker, Docker Compose, Nginx
 
-• Backend & Дашборд: PHP 8.2, Laravel 12
-• Исполнитель ордеров: Rust 1.90 (axum, tokio, reqwest)
-• ML-сервер и модели: Python 3.13 (LightGBM, scikit-learn, pandas, joblib)
-• База данных: MariaDB 10.4
-• Инфраструктура: Docker, Docker Compose, Nginx
+Quick Start
 
-Быстрый старт
-1. Скопируйте конфигурацию окружения:bash
+1. Copy the environment configuration:bash
 cp .env.example .env
 Используйте код с осторожностью.
-Укажите в .env ключи биржи и токен бота для уведомлений.
-2. Запустите сервисы в контейнерах:bash
+Add your Binance API keys and Telegram bot credentials to .env.
+2. Start the containerized services:bash
 docker compose up -d --build
 docker compose exec app composer install
 docker compose exec app php artisan key:generate
 docker compose exec app php artisan migrate
 Используйте код с осторожностью.
-3. Откройте панель мониторинга в браузере по адресу http://localhost:8000.
+3. Open the monitoring dashboard in your browser at http://localhost:8000.
 
-Основные директории
+Project Structure
 
-• app/ — торговый цикл, каскад сигналов и интеграция с биржей
-• executor/ — сервис исполнения ордеров и контроля безубытка на Rust
-• python/ — фоновый сервер инференса и скрипты обучения моделей
-• resources/views/ — веб-интерфейс терминала
-• database/ — миграции и структура таблиц
+• app/ — Trading loop, signal cascade, and exchange integration
+• executor/ — Rust order execution and breakeven watcher microservice
+• python/ — Background inference server and model training scripts
+• resources/views/ — Web terminal interface
+• database/ — Migrations and database schema
 
-История версий
+Changelog
 
 
 3.0.0
 
-• Добавлен фильтр глобального нисходящего тренда по дневной скользящей средней (EMA5).
-• Внедрена модель прогноза следующей свечи и автоматический перенос стопа в безубыток (-0.11%) при достижении расчётного минимума.
-• Оптимизирован порог классификатора (0.80) и пакетная загрузка котировок.
+• Added global daily downtrend filter using EMA5.
+• Introduced 4th-candle forecasting model and automatic breakeven stop-loss (-0.11%) upon reaching the predicted low.
+• Optimized classifier threshold (0.80) and parallel candle prefetching.
 
 2.1.0
 
-• Синхронизирована логика проверки сигналов между терминалом и фоновым циклом.
-• Добавлена индикация причин пропуска в блоке осциллятора.
+• Synchronized signal validation logic between the web terminal and the background loop.
+• Added skip-reason indicators in the oscillator block.
 
 2.0.0
 
-• Перенос исполнения ордеров на отдельный микросервис на Rust.
-• Внедрена каскадная фильтрация и градиентный бустинг.
+• Migrated order execution to a dedicated Rust microservice.
+• Implemented cascade filtering and gradient boosting classification.
 
-Лицензия и авторство
+License & Author
 
-Распространяется по лицензии PolyForm Noncommercial 1.0.0 (коммерческое использование без письменного согласия запрещено).
-• Профиль разработчика: GitHub
-• Социальные сети: Instagram prod_23b
+Distributed under the PolyForm Noncommercial 1.0.0 license (commercial use without written permission is prohibited).
+• Developer Profile: GitHub
+• Social Media: Instagram prod_23b
