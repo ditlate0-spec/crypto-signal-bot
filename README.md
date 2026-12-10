@@ -17,7 +17,8 @@ How the Pipeline Works (3 Stages)
 	• c4_regressor.pkl Regressor: Forecasts the range of the upcoming 4th candle (open, high, low, close), renders it on the dashboard, and sends the target low (fc_Low) to Rust to trigger breakeven protection.
 
 Backtest Results (2025–2026)
-
+## Screenshots
+![Backtest Report](screen/back.png)
 Tested on historical data from 2025-01-01 → 2026-10-08 UTC (initial balance $100, fixed $100 stake per trade, no compounding):
 • Total Trades: 66 (1h: 31 trades, 15m: 35 trades)
 • Closed via Trailing Stop (TRAIL): 31
