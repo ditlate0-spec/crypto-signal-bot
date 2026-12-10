@@ -41,3 +41,8 @@ Thumbs.db
 volta_dump.sql
 volta_dump.sql.sql
 volta_dump_utf8.sql
+# Rust & ML temp
+/executor/target
+/ml_tmp/*
+__pycache__/
+*.csv

@@ -1,6 +1,6 @@
 """
 predict_one.py — принимает JSON-файл с данными одного сигнала,
-возвращает JSON с вероятностью TP от обученной модели.
+возвращает JSON с вероятностью TP и прогнозом 4-й свечи (c4_pred).
 
 Использование:
     python predict_one.py input.json output.json
@@ -20,9 +20,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH    = os.path.join(BASE_DIR, "tp_filter_model.pkl")
 FEATURES_PATH = os.path.join(BASE_DIR, "tp_filter_features.pkl")
 META_PATH     = os.path.join(BASE_DIR, "tp_filter_meta.pkl")
+C4_MODEL_PATH = os.path.join(BASE_DIR, "c4_regressor.pkl")
 
-# Дефолтный порог — используется, если meta.pkl недоступен
-DEFAULT_THRESHOLD = 0.9
+DEFAULT_THRESHOLD = 0.80
 MAYBE_MARGIN = 0.01
 
 # ============================================
@@ -38,16 +38,26 @@ if not os.path.exists(FEATURES_PATH):
 
 _model = joblib.load(MODEL_PATH)
 _feature_names = joblib.load(FEATURES_PATH)
+
 SCALER_PATH = os.path.join(BASE_DIR, "tp_filter_scaler.pkl")
 if os.path.exists(SCALER_PATH):
     _scaler = joblib.load(SCALER_PATH)
-    print(f"INFO: scaler loaded", file=sys.stderr)
+    print("INFO: scaler loaded", file=sys.stderr)
 else:
     _scaler = None
-    print(f"WARN: scaler not found, using raw features", file=sys.stderr)
-# Порог читаем из meta.pkl — чтобы синхронизироваться с train_final.py
+    print("WARN: scaler not found, using raw features", file=sys.stderr)
+
+if os.path.exists(C4_MODEL_PATH):
+    _c4_models = joblib.load(C4_MODEL_PATH)
+    print("INFO: c4_regressor loaded", file=sys.stderr)
+else:
+    _c4_models = None
+    print("WARN: c4_regressor not found", file=sys.stderr)
+
 THRESHOLD = DEFAULT_THRESHOLD
 print(f"INFO: using hardcoded threshold {THRESHOLD}", file=sys.stderr)
+
+
 # ============================================
 # ПОСТРОЕНИЕ ПРИЗНАКОВ
 # ============================================
@@ -134,7 +144,7 @@ def build_row(data):
 
 
 # ============================================
-# ПРЕДСКАЗАНИЕ
+# ПРЕДСКАЗАНИЕ (1-в-1 как в бэктесте + c4_pred)
 # ============================================
 def predict(data):
     row = build_row(data)
@@ -145,54 +155,62 @@ def predict(data):
             X[col] = np.nan
     X = X[_feature_names].fillna(0)
 
-    # Масштабирование
     if _scaler is not None:
         X_arr = _scaler.transform(X)
     else:
         X_arr = X.values
 
-    # Основная модель (IsolationForest)
     raw_score = float(_model.decision_function(X_arr)[0])
     proba_a = 1.0 / (1.0 + np.exp(-raw_score * 10.0))
     proba_a = round(float(proba_a), 4)
 
-    if proba_a >= THRESHOLD:
-        return {
-            "probability_tp": proba_a,
-            "threshold": THRESHOLD,
-            "decision": "TAKE",
-            "source": "ml",
+    decision = "TAKE" if proba_a >= THRESHOLD else "SKIP"
+
+    c4_pred = None
+    if _c4_models is not None:
+        c1, c2, c3 = data['candles']
+        signal_time = pd.to_datetime(data['signal_time'])
+
+        o1, h1, l1, cl1, v1 = float(c1['open']), float(c1['high']), float(c1['low']), float(c1['close']), float(c1['vol'])
+        o2, h2, l2, cl2, v2 = float(c2['open']), float(c2['high']), float(c2['low']), float(c2['close']), float(c2['vol'])
+        o3, h3, l3, cl3, v3 = float(c3['open']), float(c3['high']), float(c3['low']), float(c3['close']), float(c3['vol'])
+
+        ret1 = (cl1 - o1) / o1 * 100.0
+        ret2 = (cl2 - o2) / o2 * 100.0
+        ret3 = (cl3 - o3) / o3 * 100.0
+        rng1 = (h1 - l1) / o1 * 100.0
+        rng2 = (h2 - l2) / o2 * 100.0
+        rng3 = (h3 - l3) / o3 * 100.0
+        lw3 = (min(o3, cl3) - l3) / o3 * 100.0
+        uw3 = (h3 - max(o3, cl3)) / o3 * 100.0
+        vr31 = v3 / v1 if v1 > 0 else 1.0
+        vr32 = v3 / v2 if v2 > 0 else 1.0
+        atr_est = float(np.mean([rng1, rng2, rng3]))
+
+        x_c4 = np.array([[
+            ret1, ret2, ret3, rng1, rng2, rng3,
+            lw3, uw3, vr31, vr32, vr32,
+            ret3 - ret2, ret1 + ret2 + ret3, atr_est, int(signal_time.hour)
+        ]], dtype=np.float32)
+
+        p_cl = float(_c4_models["close_pct"].predict(x_c4)[0])
+        p_lo = float(_c4_models["low_pct"].predict(x_c4)[0])
+        p_hi = float(_c4_models["high_pct"].predict(x_c4)[0])
+
+        c4_pred = {
+            "close_pct": round(p_cl, 4),
+            "low_pct": round(min(p_lo, p_cl, 0.0), 4),
+            "high_pct": round(max(p_hi, p_cl, 0.0), 4),
         }
 
-    # ---- RSI-ФИЛЬТР ----
-    meta = data.get('meta_features', {}) or {}
-    thresholds = data.get('rsi_filter_thresholds', {}) or {}
-
-    if meta:
-        rsi_v   = float(meta.get('rsi', 0))
-        cum5_v  = float(meta.get('cum5', 0))
-        bulls_v = float(meta.get('bulls10', 0))
-
-        rsi_min     = float(thresholds.get('rsi_min', 20))
-        cum5_min    = float(thresholds.get('cum5_min', -1.50))
-        bulls10_min = float(thresholds.get('bulls10_min', 2.0))
-
-        if rsi_v > rsi_min and cum5_v > cum5_min and bulls_v > bulls10_min:
-            return {
-                "probability_tp": 0.85,
-                "threshold": THRESHOLD,
-                "decision": "TAKE",
-                "source": "rsi_filter",
-                "meta": {"rsi": rsi_v, "cum5": cum5_v, "bulls10": bulls_v},
-            }
-
-    # SKIP
     return {
         "probability_tp": proba_a,
         "threshold": THRESHOLD,
-        "decision": "SKIP",
+        "decision": decision,
         "source": "ml",
+        "c4_pred": c4_pred,
     }
+
 
 # ============================================
 # MAIN
@@ -213,7 +231,10 @@ def main():
         sys.exit(3)
 
     try:
-        result = predict(data)
+        if isinstance(data, list):
+            result = [predict(item) for item in data]
+        else:
+            result = predict(data)
     except Exception as e:
         print(f"ERROR: prediction failed: {e}", file=sys.stderr)
         result = {
@@ -230,7 +251,8 @@ def main():
         print(f"ERROR: не удалось записать {output_path}: {e}", file=sys.stderr)
         sys.exit(4)
 
-    print(json.dumps(result, ensure_ascii=False))
+    if not isinstance(data, list):
+        print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

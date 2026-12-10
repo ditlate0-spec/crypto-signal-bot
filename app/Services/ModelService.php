@@ -22,13 +22,8 @@ class ModelService
      * @param array $kfData       массив с kf-признаками
      * @return array|null         ['probability_tp' => 0.87, 'decision' => 'TAKE', 'threshold' => 0.84] или null
      */
-    public function predict(array $candles, float $entryPrice, string $signalTime, array $kfData = []): ?array
+   public function predict(array $candles, float $entryPrice, string $signalTime, array $kfData = []): ?array
     {
-        if (!file_exists($this->scriptPath)) {
-            \Log::error('[ModelService] script not found: ' . $this->scriptPath);
-            return null;
-        }
-
         // Собираем вход
         $input = [
             'candles' => array_map(fn($c) => [
@@ -43,13 +38,38 @@ class ModelService
             'kf_data'     => $this->normalizeKfData($kfData),
         ];
 
-        // Временные файлы
+        // 1. Быстрый запрос к постоянно работающему ML-серверу в RAM (~3 мс)
+        $ch = curl_init('http://127.0.0.1:8765');
+        curl_setopt_array($ch, [
+            CURLOPT_POST              => true,
+            CURLOPT_POSTFIELDS        => json_encode($input, JSON_UNESCAPED_UNICODE),
+            CURLOPT_HTTPHEADER        => ['Content-Type: application/json'],
+            CURLOPT_RETURNTRANSFER    => true,
+            CURLOPT_CONNECTTIMEOUT_MS => 100,
+            CURLOPT_TIMEOUT_MS        => 500,
+        ]);
+        $rawHttp  = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($rawHttp !== false && $httpCode === 200) {
+            $decoded = json_decode($rawHttp, true);
+            if (is_array($decoded) && isset($decoded['probability_tp'])) {
+                return $decoded;
+            }
+        }
+
+        // 2. Резервный фоллбэк (если ml_server.py не запущен)
+        if (!file_exists($this->scriptPath)) {
+            \Log::error('[ModelService] script not found: ' . $this->scriptPath);
+            return null;
+        }
+
         $tmpIn  = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sig_in_'  . uniqid() . '.json';
         $tmpOut = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sig_out_' . uniqid() . '.json';
 
         file_put_contents($tmpIn, json_encode($input));
 
-        // Команда
         $cmd = escapeshellarg($this->pythonExe)
              . ' ' . escapeshellarg($this->scriptPath)
              . ' ' . escapeshellarg($tmpIn)

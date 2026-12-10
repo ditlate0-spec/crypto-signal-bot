@@ -23,16 +23,15 @@ class KfCalculatorService
     // ============================================
     // ГЛАВНЫЙ МЕТОД — прогон для всех монет и ТФ
     // ============================================
-    public function runAll(): array
-    {
-        $result = [];
-        foreach (['BTCUSDT', 'ETHUSDT'] as $sym) {
-            $result[$sym]['1d']  = $this->run1d($sym);
-            $result[$sym]['1h']  = $this->run1h($sym);
-            $result[$sym]['15m'] = $this->run15m($sym);
-        }
-        return $result;
-    }
+ public function runAll(): array
+ {
+     $result = [];
+     $result['BTCUSDT']['1d']  = $this->run1d('BTCUSDT');
+     $result['BTCUSDT']['1h']  = $this->run1h('BTCUSDT');
+     $result['BTCUSDT']['15m'] = $this->run15m('BTCUSDT');
+     $result['ETHUSDT']['15m'] = $this->run15m('ETHUSDT');
+     return $result;
+ }
 
     // ============================================
     // 1 ДЕНЬ — с кэшем и записью

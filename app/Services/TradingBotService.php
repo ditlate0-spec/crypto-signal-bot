@@ -18,21 +18,27 @@ class TradingBotService
     // ============================================
     // НАСТРОЙКИ
     // ============================================
-    private const THRESH_DAY_OTH        = 20;
-    private const THRESH_DAY_OLD        = 45;
+  private const THRESH_DAY_OTH        = 20;
+    private const THRESH_DAY_OLD        = 35;
     private const THRESH_DAY_OLD_STRONG = 85;
 
     private const THRESH_HOUR_OTH        = 10;
     private const THRESH_HOUR_OLD        = 55;
-    private const THRESH_HOUR_OLD_STRONG = 65;
+    private const THRESH_HOUR_OLD_STRONG = 85;
 
     private const THRESH_BTC_15M_OTH = 30;
     private const THRESH_BTC_15M_OLD = 55;
     private const THRESH_ETH_15M_OTH = 30;
     private const THRESH_ETH_15M_OLD = 70;
 
+    // Фильтры стратегии (из финального бектеста)
+    private const DAY_TREND_EMA_PERIOD  = 5;     // Дневной нисходящий тренд по EMA5
+    private const MAX_WICK_BOUNCE_PCT   = 0.50;  // Макс. нижний фитиль c3 (%)
+    private const MIN_BODY_DROP_PCT     = 0.05;  // Мин. красное тело свечи c3 (%)
+    private const MIN_VOL_15M_BTC       = 120.0; // Мин. объём c3 для режима 15m (BTC)
+
     private const MARGIN     = 100;
-    private const SL_PERCENT = 0.9;
+    private const SL_PERCENT = 1.0;
 
     private const LEVERAGE_BY_MODE = [
         '15m' => 50,
@@ -41,23 +47,22 @@ class TradingBotService
     ];
 
     private const TRAIL_PARAMS = [
-        '15m' => ['activate' => 0.2, 'callback' => 0.1],
-        '1h'  => ['activate' => 0.3, 'callback' => 0.2],
-        '1d'  => ['activate' => 0.8, 'callback' => 0.5],
+        '15m' => ['activate' => 0.30, 'callback' => 0.12],
+        '1h'  => ['activate' => 0.40, 'callback' => 0.20],
+        '1d'  => ['activate' => 0.80, 'callback' => 0.50],
     ];
 
-    // Анти-перекрытие: минимум секунд между закрытием последней сделки того же режима и новой
+    // Анти-перекрытие: пауза между сделками одного режима (в сек)
     private const MODE_COOLDOWN_SEC = [
-        '15m' => 75 * 60,
-        '1h'  => 3 * 60 * 60,
-        '1d'  => 48 * 60 * 60,
+        '15m' => 105 * 60,     // текущий час + весь следующий час (~2 часа)
+        '1h'  => 2 * 60 * 60,  // не входить в текущий и следующий час
+        '1d'  => 48 * 60 * 60, // не входить в текущий и следующий день
     ];
 
-    private const MODEL_THRESHOLD = 0.85;
+    private const MODEL_THRESHOLD = 0.80;
 
-    private const RSI_PROB_MIN = 0.83;
-    private const RSI_PROB_MAX = 0.9;
-
+    private const RSI_PROB_MIN = 0.82;
+    private const RSI_PROB_MAX = 0.85;
     private const TRADE_SYMBOL = 'BTCUSDT';
 
     private ?array $history15mCache = null;
@@ -74,7 +79,7 @@ class TradingBotService
     // ============================================
     // ПРОВЕРКА СИГНАЛА (без открытия сделки)
     // ============================================
-    public function checkSignal(?array $kfOverride = null): array
+ public function checkSignal(?array $kfOverride = null): array
     {
         $kf = $kfOverride ?? $this->loadKfData();
         $verdict = $this->buildVerdict($kf);
@@ -96,6 +101,13 @@ class TradingBotService
             'reason'      => null,
         ];
 
+        // 0. ПЕРВОЕ И ГЛАВНОЕ УСЛОВИЕ: ДНЕВНОЙ ШОРТ-ТРЕНД (EMA5)
+        if (!$this->isDailyShortTrend()) {
+            $result['reason'] = 'no_daily_short_trend';
+            Log::info('[TradingBot] SKIP: daily trend is not SHORT (EMA' . self::DAY_TREND_EMA_PERIOD . ')');
+            return $result;
+        }
+
         if (!$verdict['enter']) {
             $result['reason'] = 'no_bot_signal';
             return $result;
@@ -108,6 +120,31 @@ class TradingBotService
         }
         $result['candles'] = $candles;
 
+        // 1. ФИЛЬТРЫ ТРЕТЬЕЙ ЗАКРЫТОЙ СВЕЧИ c3 И ОБЪЁМА ДЛЯ 15m
+        $c3       = $candles['candles'][2];
+        $c3Open   = (float)$c3[1];
+        $c3Low    = (float)$c3[3];
+        $c3Close  = (float)$c3[4];
+        $c3Vol    = (float)$c3[5];
+        $mode     = $verdict['mode'] ?? '15m';
+
+        if ($c3Low > 0 && (($c3Close - $c3Low) / $c3Low) * 100 > self::MAX_WICK_BOUNCE_PCT) {
+            $result['reason'] = 'c3_long_lower_wick';
+            Log::info('[TradingBot] SKIP: c3 lower wick bounce > ' . self::MAX_WICK_BOUNCE_PCT . '%');
+            return $result;
+        }
+
+        if ($c3Open > 0 && (($c3Open - $c3Close) / $c3Open) * 100 < self::MIN_BODY_DROP_PCT) {
+            $result['reason'] = 'c3_weak_or_green_body';
+            Log::info('[TradingBot] SKIP: c3 body drop < ' . self::MIN_BODY_DROP_PCT . '%');
+            return $result;
+        }
+
+        if ($mode === '15m' && $c3Vol <= self::MIN_VOL_15M_BTC) {
+            $result['reason'] = 'c3_low_volume_15m';
+            Log::info("[TradingBot] SKIP: 15m c3 volume {$c3Vol} <= " . self::MIN_VOL_15M_BTC);
+            return $result;
+        }
         $modelResult = $this->askModel($candles, $kf);
         if (!$modelResult) {
             $result['reason'] = 'no_model';
@@ -163,24 +200,13 @@ class TradingBotService
     // ============================================
     // ГЛАВНЫЙ МЕТОД
     // ============================================
-    public function run(): array
+ public function run(): array
     {
         $check = $this->checkSignal();
         $verdict = $check['verdict'];
 
-        $fearGreed = null;
-        try {
-            $fearGreed = $this->fearGreed->get();
-        } catch (\Throwable $e) {
-            Log::warning('[TradingBot] fear_greed failed: ' . $e->getMessage());
-        }
-
+        $fearGreed  = null;
         $cryptoNews = null;
-        try {
-            $cryptoNews = $this->news->getSentiment('BTC');
-        } catch (\Throwable $e) {
-            Log::warning('[TradingBot] news failed: ' . $e->getMessage());
-        }
 
         if (!$check['approved'] && $check['reason'] !== 'rejected') {
             return [
@@ -199,33 +225,42 @@ class TradingBotService
             return ['verdict' => $verdict, 'traded' => false, 'reason' => 'already_traded'];
         }
 
-        $prob    = $check['prob'] ?? null;
-        $source  = $check['source'];
-        $probPct = $prob !== null ? round($prob * 100, 1) : 0;
+ $prob    = $check['prob'] ?? null;
+      $source  = $check['source'];
+      $probPct = $prob !== null ? round($prob * 100, 1) : 0;
 
-        if ($check['candles']) {
-            $this->sendModelCheck(
-                $probPct,
-                $check['approved'],
-                $check['candles']['entry_price'],
-                $check['candles']['signal_time']
-            );
-        }
+      if (!$check['approved']) {
+          TelegramSent::markSent($signalHash);
+          if ($check['candles']) {
+              $this->sendModelCheck(
+                  $probPct,
+                  false,
+                  $check['candles']['entry_price'],
+                  $check['candles']['signal_time']
+              );
+          }
+          Log::info("[TradingBot] SKIP: ml_prob={$prob}, source={$source}");
+          return [
+              'verdict' => $verdict,
+              'traded'  => false,
+              'reason'  => 'rejected',
+              'prob'    => $prob,
+              'source'  => $source,
+          ];
+      }
 
-        if (!$check['approved']) {
-            TelegramSent::markSent($signalHash);
-            Log::info("[TradingBot] SKIP: ml_prob={$prob}, source={$source}");
-            return [
-                'verdict' => $verdict,
-                'traded'  => false,
-                'reason'  => 'rejected',
-                'prob'    => $prob,
-                'source'  => $source,
-            ];
-        }
+      $mode   = $check['verdict']['mode'] ?? '15m';
+      $c4Pred = $check['modelResult']['c4_pred'] ?? null;
+      $trade  = $this->openTrade($check['candles'], $prob, $mode, $c4Pred);
 
-        $mode  = $check['verdict']['mode'] ?? '15m';
-        $trade = $this->openTrade($check['candles'], $prob, $mode);
+      if ($check['candles']) {
+          $this->sendModelCheck(
+              $probPct,
+              true,
+              $check['candles']['entry_price'],
+              $check['candles']['signal_time']
+          );
+      }
         if (!$trade['success']) {
             $this->telegram->send("❌ Ошибка открытия сделки: " . ($trade['error'] ?? 'unknown'));
             return [
@@ -382,24 +417,31 @@ class TradingBotService
         $eth15Ready = ($kf['ETHUSDT']['15m'] > self::THRESH_ETH_15M_OTH && $old['ETHUSDT']['15m'] > self::THRESH_ETH_15M_OLD);
         $trigger15mReady = ($btc15Ready && $eth15Ready);
 
-        $oldDayKf  = (float)($old['BTCUSDT']['1d'] ?? 0);
+    $oldDayKf  = (float)($old['BTCUSDT']['1d'] ?? 0);
         $oldHourKf = (float)($old['BTCUSDT']['1h'] ?? 0);
+
+        // В реале бот запускается на закрытии свечи:
+        // для 1h это первые 15 минут часа (minute < 15), для 1d — 00:00..00:14 UTC
+        $curHourUtc = (int)gmdate('H');
+        $curMinUtc  = (int)gmdate('i');
+        $isHourClose = ($curMinUtc < 15);
+        $isDayClose  = ($curHourUtc === 0 && $curMinUtc < 15);
 
         $enter = false;
         $text  = '';
         $mode  = 'skip';
 
         if ($btcDayStrong) {
-            if ($oldDayKf > self::THRESH_DAY_OLD_STRONG) {
+            if ($oldDayKf > self::THRESH_DAY_OLD_STRONG && $isDayClose) {
                 // День очень сильный → 1d
                 $text = "🚀 <b>ВХОД РАЗРЕШЕН: ТОРГУЕМ ПО ДНЮ!</b>\n(oldBot 1D = {$oldDayKf} > " . self::THRESH_DAY_OLD_STRONG . ")";
                 $enter = true;
                 $mode  = '1d';
 
             } elseif ($oldDayKf >= self::THRESH_DAY_OLD) {
-                // День средний [45, 85] → смотрим час
+                // День средний [35, 85] → смотрим час
                 if ($btcHourStrong) {
-                    if ($oldHourKf > self::THRESH_HOUR_OLD_STRONG) {
+                    if ($oldHourKf > self::THRESH_HOUR_OLD_STRONG && $isHourClose) {
                         // Час очень сильный → 1h
                         $text = "🚀 <b>ВХОД РАЗРЕШЕН: ТОРГУЕМ НА 1H!</b>\n(oldBot 1D = {$oldDayKf}, oldBot 1H = {$oldHourKf} > " . self::THRESH_HOUR_OLD_STRONG . ")";
                         $enter = true;
@@ -442,7 +484,7 @@ class TradingBotService
         return ['enter' => $enter, 'text' => $text, 'mode' => $mode];
     }
 
-    private function fetchCandles(): ?array
+private function fetchCandles(): ?array
     {
         $res = $this->binance->getCandles('BTCUSDT', '15m', 4);
         if (!$res['success'] || count($res['data']) < 4) {
@@ -450,15 +492,44 @@ class TradingBotService
         }
 
         $k  = $res['data'];
-        $c1 = $k[1];
-        $c2 = $k[2];
-        $c3 = $k[3];
+        // $k[3] — текущая незакрытая свеча, поэтому берём 3 закрытые:, [1], [2]
+        $c1 = $k[0];
+        $c2 = $k[1];
+        $c3 = $k[2];
 
         return [
             'candles'     => [$c1, $c2, $c3],
             'entry_price' => (float)$c3[4],
             'signal_time' => gmdate('Y-m-d H:i:s', (int)($c3[0] / 1000)),
         ];
+    }
+
+    private function isDailyShortTrend(): bool
+    {
+        // Запрашиваем 30 дневных свечей для точного прогрева EMA5 (последняя свеча — текущий незакрытый день)
+        $res = $this->binance->getCandles(self::TRADE_SYMBOL, '1d', 30);
+        if (!$res['success'] || count($res['data']) < self::DAY_TREND_EMA_PERIOD + 2) {
+            Log::warning('[TradingBot] Failed to fetch 1d candles for EMA trend check');
+            return false;
+        }
+
+        $candles = $res['data'];
+        // Отбрасываем последнюю текущую незакрытую дневную свечу
+        array_pop($candles);
+
+        $period = self::DAY_TREND_EMA_PERIOD;
+        $k      = 2 / ($period + 1);
+        $ema    = [];
+
+        foreach ($candles as $idx => $dc) {
+            $close = (float)$dc[4];
+            $ema[$idx] = ($idx === 0) ? $close : ($close * $k + $ema[$idx - 1] * (1 - $k));
+        }
+
+        $lastIdx       = count($candles) - 1;
+        $lastDayClose  = (float)$candles[$lastIdx][4];
+
+        return ($lastDayClose < $ema[$lastIdx] && $ema[$lastIdx] < $ema[$lastIdx - 1]);
     }
 
     private function loadHistory15m(): array
@@ -521,7 +592,7 @@ class TradingBotService
         );
     }
 
-    private function openTrade(array $candles, float $prob, string $mode = '15m'): array
+      private function openTrade(array $candles, float $prob, string $mode = '15m', ?array $c4Pred = null): array
     {
         $symbol   = self::TRADE_SYMBOL;
         $leverage = self::LEVERAGE_BY_MODE[$mode] ?? 50;
@@ -535,111 +606,99 @@ class TradingBotService
             return ['success' => false, 'error' => 'Позиция уже открыта. Новая не нужна.'];
         }
 
-        // ==== АНТИ-ПЕРЕКРЫТИЕ по режиму ====
+// ==== АНТИ-ПЕРЕКРЫТИЕ (по времени открытия последней сделки, как в бектесте) ====
         $cooldownSec = self::MODE_COOLDOWN_SEC[$mode] ?? 0;
         if ($cooldownSec > 0) {
-            $lastClosed = Trade::where('symbol', $symbol)
-                ->where('mode', $mode)
-                ->whereNotNull('closed_at')
-                ->orderByDesc('closed_at')
+            $modesToCheck = match ($mode) {
+                '1d'  => ['1d'],
+                '1h'  => ['1d', '1h'],
+                '15m' => ['1d', '1h', '15m'],
+                default => [$mode],
+            };
+
+            $lastTrade = Trade::where('symbol', $symbol)
+                ->whereIn('mode', $modesToCheck)
+                ->whereNotNull('opened_at')
+                ->orderByDesc('opened_at')
                 ->first();
 
-            if ($lastClosed) {
-                $elapsed = now('UTC')->diffInSeconds($lastClosed->closed_at, true);
+            if ($lastTrade) {
+                $elapsed = now('UTC')->diffInSeconds($lastTrade->opened_at, true);
                 if ($elapsed < $cooldownSec) {
                     $wait = $cooldownSec - $elapsed;
                     $mins = round($wait / 60);
                     Log::info('[TradingBot] anti-overlap blocked', [
-                        'mode'       => $mode,
-                        'last_close' => $lastClosed->closed_at,
-                        'elapsed_s'  => $elapsed,
-                        'cooldown'   => $cooldownSec,
+                        'mode'      => $mode,
+                        'last_mode' => $lastTrade->mode,
+                        'opened_at' => $lastTrade->opened_at,
+                        'elapsed_s' => $elapsed,
+                        'cooldown'  => $cooldownSec,
                     ]);
                     return [
                         'success' => false,
-                        'error'   => "Анти-перекрытие: {$mode} закрыта {$elapsed}с назад, ждать ещё {$mins} мин",
+                        'error'   => "Анти-перекрытие: сделка ({$lastTrade->mode}) открыта {$elapsed}с назад, ждать ещё {$mins} мин",
                     ];
                 }
             }
         }
-
-        $priceRes = $this->binance->getPrice($symbol);
-        if (!$priceRes['success']) {
-            return ['success' => false, 'error' => 'price: ' . $priceRes['error']];
-        }
-
-        $currentPrice = $priceRes['price'];
-        $notional     = self::MARGIN * $leverage;
-        $quantity     = $notional / $currentPrice;
-
-        $info = $this->binance->getExchangeInfo($symbol);
-        if (!$info['success']) {
-            return ['success' => false, 'error' => 'exchangeInfo: ' . $info['error']];
-        }
-
-        $stepSize    = $info['stepSize'];
-        $tickSize    = $info['tickSize'];
-        $minNotional = $info['minNotional'];
-
-        $quantity = floor($quantity / $stepSize) * $stepSize;
-        $quantity = round($quantity, 8);
-
-        if ($quantity * $currentPrice < $minNotional) {
-            return ['success' => false, 'error' => 'Позиция меньше минимального номинала'];
-        }
-
-        $this->binance->setLeverage($symbol, $leverage);
-        $this->binance->setMarginType($symbol, 'ISOLATED');
-
-        $order = $this->binance->openShort($symbol, $quantity);
-        if (!$order['success']) {
-            return ['success' => false, 'error' => 'openShort: ' . $order['error']];
-        }
-        $entryPrice = (float)$order['data']['avgPrice'];
-
-        $decimals = (int)abs(log10($tickSize));
-
-        // SL — одинаковый для всех режимов
-        $slPrice  = round($entryPrice * (1 + self::SL_PERCENT / 100) / $tickSize) * $tickSize;
-        $slPrice  = number_format($slPrice, $decimals, '.', '');
-
-        // Trailing по режиму
-        $trailParams = self::TRAIL_PARAMS[$mode] ?? self::TRAIL_PARAMS['15m'];
-        $trailActivatePrice = round(
-            $entryPrice * (1 - $trailParams['activate'] / 100) / $tickSize
-        ) * $tickSize;
-        $trailActivatePrice = number_format($trailActivatePrice, $decimals, '.', '');
+ $trailParams        = self::TRAIL_PARAMS[$mode] ?? self::TRAIL_PARAMS['15m'];
         $trailCallbackRate  = $trailParams['callback'];
 
-        $this->binance->cancelAllAlgoOrders($symbol);
+        // Триггер безубытка = предсказанный низ 4-й свечи (low_pct), не меньше 0.15%
+        $predLowPct = (is_array($c4Pred) && isset($c4Pred['low_pct'])) ? abs((float)$c4Pred['low_pct']) : 0.20;
+        $beDropPct  = max(0.15, $predLowPct);
 
-        $slResult = $this->binance->setStopLoss($symbol, $slPrice);
-        $tpResult = $this->binance->setTrailingStop(
-            $symbol,
-            $quantity,
-            $trailActivatePrice,
-            $trailCallbackRate
-        );
+        $executorUrl = rtrim(env('EXECUTOR_URL', 'http://executor:8080'), '/') . '/execute';
+        $idempKey    = 'trade_' . $symbol . '_' . $candles['signal_time'];
 
-        if (!$slResult['success']) {
-            $this->telegram->send("⚠️ Шорт открыт, но SL не выставлен: " . $slResult['error']);
+        try {
+            $execResp = \Illuminate\Support\Facades\Http::timeout(20)->post($executorUrl, [
+                'symbol'                 => $symbol,
+                'margin'                 => (float)self::MARGIN,
+                'leverage'               => (int)$leverage,
+                'sl_percent'             => (float)self::SL_PERCENT,
+                'trail_activate_percent' => (float)$trailParams['activate'],
+                'trail_callback_rate'    => (float)$trailCallbackRate,
+                'idempotency_key'        => $idempKey,
+                'be_trigger_percent'     => round($beDropPct, 4),
+            ]);
+        } catch (\Throwable $e) {
+            return ['success' => false, 'error' => 'executor unreachable: ' . $e->getMessage()];
         }
-        if (!$tpResult['success']) {
-            $this->telegram->send("⚠️ Шорт открыт, но Trailing не выставлен: " . $tpResult['error']);
+
+        $execJson = $execResp->json();
+        if (!$execResp->successful() || ($execJson['status'] ?? '') !== 'ok' || empty($execJson['result'])) {
+            return ['success' => false, 'error' => 'executor error: ' . ($execJson['error'] ?? $execResp->body())];
         }
 
-        Trade::create([
-            'symbol'      => $symbol,
-            'side'        => 'SHORT',
-            'entry_price' => $entryPrice,
-            'quantity'    => $quantity,
-            'leverage'    => $leverage,
-            'stop_loss'   => (float)$slPrice,
-            'take_profit' => (float)$trailActivatePrice,
-            'status'      => 'open',
-            'opened_at'   => now('UTC'),
-            'mode'        => $mode,
-        ]);
+        $resData            = $execJson['result'];
+        $entryPrice         = (float)$resData['entry_price'];
+        $quantity           = (float)$resData['quantity'];
+        $slPrice            = (string)$resData['sl_price'];
+        $trailActivatePrice = (string)$resData['trail_activation_price'];
+  $tradeModel = Trade::create([
+          'symbol'      => $symbol,
+          'side'        => 'SHORT',
+          'entry_price' => $entryPrice,
+          'quantity'    => $quantity,
+          'leverage'    => $leverage,
+          'stop_loss'   => (float)$slPrice,
+          'take_profit' => (float)$trailActivatePrice,
+          'status'      => 'open',
+          'opened_at'   => now('UTC'),
+          'mode'        => $mode,
+      ]);
+
+  $beTrigger = round($entryPrice * (1 - $beDropPct / 100.0), 2);
+      $beSl      = round($entryPrice * (1 - 0.11 / 100.0), 2);
+
+      \Illuminate\Support\Facades\Cache::put("trade_be_{$tradeModel->id}", [
+          'trigger'  => $beTrigger,
+          'be_sl'    => $beSl,
+          'trail_px' => $trailActivatePrice,
+          'trail_cb' => $trailCallbackRate,
+          'done'     => false,
+      ], 86400 * 8);
 
         $probPct = round($prob * 100, 1);
         $modeLabel = match($mode) {
@@ -669,6 +728,119 @@ class TradingBotService
             'tp'          => $trailActivatePrice,
             'mode'        => $mode,
             'leverage'    => $leverage,
+        ];
+    }
+     // ============================================
+    // ЖИВОЙ СНИМОК ВСЕХ ЭТАПОВ ДЛЯ ДАШБОРДА
+    // ============================================
+    public function getLiveSnapshot(?array $kfOverride = null): array
+    {
+        $kf      = $kfOverride ?? $this->loadKfData();
+        $verdict = $this->buildVerdict($kf);
+
+        // 1. Глобальный дневной тренд (EMA5)
+        $trendShort = $this->isDailyShortTrend();
+
+        // 2. Свечи и параметры c3
+        $candles = $this->fetchCandles();
+        $c3Info  = ['ok' => false, 'wick' => null, 'body' => null, 'vol' => null, 'time' => null];
+        $mlProb  = null;
+        $mlDec   = null;
+        $rsiVal  = null;
+        $rsiDec  = null;
+
+        if ($candles) {
+            $c3   = $candles['candles'][2];
+            $o    = (float)$c3[1];
+            $l    = (float)$c3[3];
+            $c    = (float)$c3[4];
+            $v    = (float)$c3[5];
+            $wick = $l > 0 ? round((($c - $l) / $l) * 100, 3) : 0.0;
+            $body = $o > 0 ? round((($o - $c) / $o) * 100, 3) : 0.0;
+
+  $bars = [];
+            foreach ($candles['candles'] as $idx => $bar) {
+                $bars[] = [
+                    'label' => 'c' . ($idx + 1),
+                    'time'  => gmdate('H:i', (int)($bar[0] / 1000)),
+                    'open'  => (float)$bar[1],
+                    'high'  => (float)$bar[2],
+                    'low'   => (float)$bar[3],
+                    'close' => (float)$bar[4],
+                    'vol'   => round((float)$bar[5], 1),
+                ];
+            }
+
+            $c3Info = [
+                'ok'   => true,
+                'wick' => $wick,
+                'body' => $body,
+                'vol'  => round($v, 1),
+                'time' => $candles['signal_time'],
+                'bars' => $bars,
+            ];
+
+ // 3. Всегда запрашиваем у Python прогноз 4-й свечи (c4_regressor) и ML-оценку
+            $modelResult = $this->askModel($candles, $kf);
+            $isSignalContext = ($verdict['enter'] && $c < $o);
+
+            if ($isSignalContext && $modelResult && isset($modelResult['probability_tp'])) {
+                $mlProb = (float)$modelResult['probability_tp'];
+                $mlDec  = $mlProb >= self::MODEL_THRESHOLD ? 'TAKE' : 'SKIP';
+            } else {
+                $mlProb = null;
+                $mlDec  = 'ЖДЁМ СИГНАЛ';
+            }
+
+ // 4. Онлайн-расчёт RSI(7) (только при активном шорт-контексте, чтобы не тормозить снимок)
+            if ($isSignalContext) {
+                $h15 = $this->loadHistory15m();
+                $idx = $this->getCurrentIdx();
+                if (!empty($h15) && $idx >= 50) {
+                    $rsiData = $this->indicators->check($h15, $idx);
+                    $rsiVal  = $rsiData['rsi'] ?? null;
+                    $rsiDec  = $rsiData['decision'] ?? 'SKIP';
+                }
+            }
+
+            // 5. Прогноз следующей свечи c4* рисуем ВСЕГДА через обученную c4_regressor.pkl
+            if (true) {
+              $fOpen = $c;
+              $c4p   = $modelResult['c4_pred'] ?? null;
+
+              if (is_array($c4p) && isset($c4p['close_pct'], $c4p['low_pct'], $c4p['high_pct'])) {
+                  $fClose = round($fOpen * (1 + (float)$c4p['close_pct'] / 100.0), 2);
+                  $fLow   = round($fOpen * (1 + (float)$c4p['low_pct'] / 100.0), 2);
+                  $fHigh  = round($fOpen * (1 + (float)$c4p['high_pct'] / 100.0), 2);
+              } else {
+                  $fClose = round($fOpen * 0.9975, 2);
+                  $fHigh  = round($fOpen * 1.0010, 2);
+                  $fLow   = round($fOpen * 0.9955, 2);
+              }
+
+              $nextTs = (int)($c3[0] / 1000) + 900;
+              $c3Info['forecast'] = [
+                  'label'   => 'c4*',
+                  'time'    => gmdate('H:i', $nextTs),
+                  'open'    => $fOpen,
+                  'high'    => max($fOpen, $fClose, $fHigh),
+                  'low'     => min($fOpen, $fClose, $fLow),
+                  'close'   => $fClose,
+                  'atr'     => round(abs($fHigh - $fLow), 1),
+                  'chg_pct' => $fOpen > 0 ? round((($fClose - $fOpen) / $fOpen) * 100, 3) : 0.0,
+              ];
+          }
+        }
+
+        return [
+            'updated_at'  => gmdate('Y-m-d H:i:s') . ' UTC',
+            'trend_short' => $trendShort,
+            'verdict'     => $verdict,
+            'c3'          => $c3Info,
+            'ml_prob'     => $mlProb,
+            'ml_dec'      => $mlDec,
+            'rsi'         => $rsiVal,
+            'rsi_dec'     => $rsiDec,
         ];
     }
 }

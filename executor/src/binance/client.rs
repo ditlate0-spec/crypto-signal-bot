@@ -398,8 +398,22 @@ impl BinanceClient {
         Ok(None)
     }
 
+   pub async fn cancel_algo_order(&self, symbol: &str, algo_id: i64) -> Result<()> {
+        if algo_id <= 0 {
+            return Ok(());
+        }
+        let _: serde_json::Value = self.signed_delete(
+            "/fapi/v1/algoOrder",
+            vec![
+                ("symbol".into(), symbol.into()),
+                ("algoId".into(), algo_id.to_string()),
+            ],
+        ).await?;
+        Ok(())
+    }
+
     pub async fn cancel_all_orders(&self, symbol: &str) -> Result<()> {
-        let _: serde_json::Value = self.signed_post(
+        let _: serde_json::Value = self.signed_delete(
             "/fapi/v1/allOpenOrders",
             vec![("symbol".into(), symbol.into())],
         ).await?;

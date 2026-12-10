@@ -3,487 +3,500 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Торговый бот + Модель + Индекс</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <title>BTC Short AI Terminal</title>
+    <link href="https://googleapis.com" rel="stylesheet">
     <style>
+        :root {
+            --bg: #0b0e14;
+            --card: #131722;
+            --card-inner: #0d111a;
+            --border: #232936;
+            --text: #e6edf3;
+            --muted: #848d9b;
+            --green: #0ecb81;
+            --red: #f6465d;
+            --orange: #f0b90b;
+            --blue: #388bfd;
+        }
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #0d1117; color: #e6edf3; padding: 8px; font-size: 12px;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            padding: 16px;
+            font-size: 13px;
             -webkit-font-smoothing: antialiased;
         }
-        .container { max-width: 1100px; margin: 0 auto; }
-        h1 {
-            font-size: 18px; font-weight: 800; margin-bottom: 2px;
-            background: linear-gradient(90deg, #f7931a, #ff6b35);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+        .container { max-width: 1180px; margin: 0 auto; }
+
+        .topbar {
+            display: flex; justify-content: space-between; align-items: center;
+            flex-wrap: wrap; gap: 12px;
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 14px 18px; margin-bottom: 14px;
         }
-        .subtitle { color: #8b949e; margin-bottom: 10px; font-size: 11px; }
-        .section {
-            background: #161b22; border-radius: 6px; padding: 8px 10px;
-            border: 1px solid #30363d; margin-bottom: 8px;
+        .brand h1 {
+            font-size: 18px; font-weight: 800; letter-spacing: -0.3px;
+            display: flex; align-items: center; gap: 8px;
         }
-        .section-title {
-            font-size: 11px; font-weight: 700; color: #f0f6fc;
-            margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid #30363d;
-            text-transform: uppercase; letter-spacing: 0.5px;
+        .brand .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+        .status-pills { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .pill {
+            display: inline-flex; align-items: center; gap: 6px;
+            padding: 6px 12px; border-radius: 20px; font-size: 11px; font-weight: 600;
+            background: var(--card-inner); border: 1px solid var(--border);
         }
-        .fg-value { font-size: 14px; font-weight: 800; line-height: 1.2; }
-        .fg-hint { font-size: 11px; color: #8b949e; margin-top: 2px; }
-        .fg-detail { font-size: 11px; color: #8b949e; margin-top: 4px; }
-        .fg-time { font-size: 10px; color: #30363d; margin-top: 4px; }
-        .neural-grid {
-            display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 4px;
+        .dot { width: 8px; height: 8px; border-radius: 50%; }
+        .dot.green { background: var(--green); box-shadow: 0 0 8px var(--green); }
+        .dot.red { background: var(--red); }
+
+        .active-pos {
+            background: linear-gradient(90deg, rgba(14,203,129,0.12), rgba(19,23,34,0.95));
+            border: 1px solid rgba(14,203,129,0.4);
+            border-radius: 10px; padding: 14px 18px; margin-bottom: 14px;
+            display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
         }
-        .neural-item {
-            background: #0d1117; padding: 4px 8px; border-radius: 4px; border: 1px solid #21262d;
+        .active-pos .title { font-weight: 700; color: var(--green); font-size: 13px; }
+        .active-pos .meta { font-size: 12px; color: var(--text); margin-top: 2px; }
+
+        .kpi-grid {
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px;
         }
-        .neural-item .label {
-            font-size: 8px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.3px;
+        .kpi-card {
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 14px 16px;
         }
-        .neural-item .value { font-size: 12px; font-weight: 700; margin-top: 1px; }
-        .kf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-        .kf-card {
-            background: #0d1117; border-radius: 6px; padding: 8px 10px; border: 1px solid #21262d;
+        .kpi-card .label { font-size: 11px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: 0.4px; }
+        .kpi-card .val { font-size: 22px; font-weight: 800; margin-top: 6px; letter-spacing: -0.5px; }
+        .kpi-card .hint { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+        .card {
+            background: var(--card); border: 1px solid var(--border);
+            border-radius: 10px; padding: 16px; margin-bottom: 14px;
         }
-        .kf-card .tf {
-            font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px;
-            color: #8b949e; font-weight: 600; margin-bottom: 4px;
+        .card-header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
         }
-        .kf-content { font-size: 11px; color: #c9d1d9; line-height: 1.3; }
-        .kf-content table { width: 100%; border-collapse: collapse; }
-        .kf-content td { padding: 3px 0; color: #c9d1d9; font-size: 11px; }
-        .history-section {
-            background: #161b22; border-radius: 8px; border: 1px solid #30363d; margin-bottom: 10px;
+        .card-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; }
+        .card-sub { font-size: 11px; color: var(--muted); }
+
+        .tf-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .tf-box {
+            background: var(--card-inner); border: 1px solid var(--border);
+            border-radius: 8px; padding: 12px;
         }
-        .history-section .header {
-            padding: 8px 12px; background: #0d1117; border-bottom: 1px solid #30363d;
-            font-weight: 700; font-size: 12px; color: #f0f6fc; border-radius: 8px 8px 0 0;
+        .tf-head {
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 10px;
         }
-        .layer { overflow-x: auto; max-height: 260px; overflow-y: auto; padding: 8px; }
-        .layer table { width: 100%; border-collapse: collapse; font-size: 11px; }
-        .layer th {
-            background: #0d1117; color: #8b949e; font-weight: 600; font-size: 10px;
-            text-transform: uppercase; text-align: left; padding: 5px 8px;
-            border-bottom: 1px solid #30363d;
+        .sig-row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.04);
         }
-        .layer td {
-            padding: 5px 8px; border-bottom: 1px solid #21262d;
-            color: #c9d1d9; font-size: 11px;
+        .sig-row:last-child { border-bottom: none; }
+        .sig-sym { font-weight: 700; font-size: 12px; }
+        .sig-vals { display: flex; gap: 8px; align-items: center; font-size: 11px; }
+        .badge {
+            padding: 2px 7px; border-radius: 5px; font-weight: 600; font-size: 11px;
+            background: rgba(255,255,255,0.05); color: var(--muted);
         }
-        .signal-tag {
-            display: inline-block; padding: 1px 6px; border-radius: 8px;
-            font-size: 10px; font-weight: 600; white-space: nowrap;
+        .badge.hot { background: rgba(14,203,129,0.15); color: var(--green); border: 1px solid rgba(14,203,129,0.3); }
+        .badge.warm { background: rgba(240,185,11,0.15); color: var(--orange); }
+
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 12px; }
+        th {
+            text-align: left; color: var(--muted); font-size: 11px; font-weight: 600;
+            text-transform: uppercase; padding: 8px 10px; border-bottom: 1px solid var(--border);
         }
-        .signal-tag.danger  { background: #2d1b1b; color: #ff6b6b; }
-        .signal-tag.warning { background: #2d2416; color: #f0883e; }
-        .signal-tag.none    { background: #1c1c1c; color: #8b949e; }
-        .update-info { text-align: right; font-size: 10px; color: #8b949e; margin-top: 4px; }
-        @media (max-width: 768px) { .kf-grid { grid-template-columns: 1fr; } }
+        td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+        tr:hover td { background: rgba(255,255,255,0.02); }
+        .tag-win { background: rgba(14,203,129,0.15); color: var(--green); padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+        .tag-loss { background: rgba(246,70,93,0.15); color: var(--red); padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+        .tag-open { background: rgba(56,139,253,0.15); color: var(--blue); padding: 2px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+
+        details summary {
+            cursor: pointer; font-weight: 700; font-size: 12px; color: var(--muted);
+            list-style: none; display: flex; align-items: center; justify-content: space-between;
+        }
+        details summary:hover { color: var(--text); }
+        .hist-scroll { max-height: 240px; overflow-y: auto; margin-top: 10px; }
+
+        .analysis-box {
+            background: var(--card-inner); border: 1px solid var(--border);
+            border-radius: 8px; padding: 14px; font-size: 12px; line-height: 1.65;
+            color: #c9d1d9; white-space: pre-wrap; max-height: 320px; overflow-y: auto;
+        }
+
+        @media (max-width: 820px) {
+            .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+            .tf-grid { grid-template-columns: 1fr; }
+        }
     </style>
 </head>
 <body>
 <div class="container">
 
-    <h1>📊 Торговый бот + Модель + Индекс</h1>
-    <div class="subtitle">Мониторинг сигналов + фильтр LightGBM</div>
-
-    {{-- БЛОК 1: FEAR & GREED --}}
-    <div class="section">
-        <div class="section-title">📌 Индекс страха и жадности</div>
-        @if($fearGreed && !isset($fearGreed['error']) && $fgDescribe)
-            <div class="fg-value" style="color: {{ $fgDescribe['color'] }};">{{ $fgDescribe['text'] }}</div>
-            <div class="fg-hint">{{ $fgDescribe['hint'] }}</div>
-            <div class="fg-detail">
-                Значение: <strong style="color: {{ $fgDescribe['color'] }};">{{ $fearGreed['value'] }}</strong> / 100
+    <div class="topbar">
+        <div class="brand">
+            <h1>⚡ BTC Short AI Terminal</h1>
+            <div class="sub">Конвейер: EMA5 Trend → KF Cascade (35/85/55/70) → Свеча c3 + ML/RSI → Сделка</div>
+        </div>
+        <div class="status-pills">
+            <div class="pill">
+                <span class="dot {{ $daemonStatus['active'] ? 'green' : 'red' }}"></span>
+                <span>Демон: {{ $daemonStatus['active'] ? 'Активен' : 'Остановлен' }}</span>
+                @if($daemonStatus['updated_at'])
+                    <span style="color: var(--muted);">({{ $daemonStatus['updated_at'] }})</span>
+                @endif
             </div>
-            <div class="fg-time">🕐 {{ date('d.m.Y H:i', $fearGreed['timestamp']) }}</div>
-        @else
-            <div style="color: #ff6b6b;">❌ {{ $fearGreed['error'] ?? 'Нет данных' }}</div>
-        @endif
+            <div class="pill">
+                <span>⏱ Свеча через: <strong id="countdown" style="color: var(--orange);">--:--</strong></span>
+            </div>
+        </div>
     </div>
 
-    {{-- БЛОК: НОВОСТИ --}}
-    <div class="section">
-        <div class="section-title">📰 Новости и тональность</div>
-        @if($cryptoNews && !isset($cryptoNews['error']))
-            <div class="news-counters">
-                <span style="color: #3fb950;">🟢 Позитивных: {{ $cryptoNews['positive_count'] }}</span>
-                &nbsp;&nbsp;
-                <span style="color: #ff6b6b;">🔴 Негативных: {{ $cryptoNews['negative_count'] }}</span>
-                &nbsp;&nbsp;
-                <span style="color: #8b949e;">⚪ Нейтральных: {{ $cryptoNews['neutral_count'] }}</span>
+    @if($openTrade)
+        <div class="active-pos">
+            <div>
+                <div class="title">🟢 ОТКРЫТА ШОРТ-ПОЗИЦИЯ ({{ strtoupper($openTrade->mode) }} • Плечо {{ $openTrade->leverage }}x)</div>
+                <div class="meta">
+                    {{ $openTrade->symbol }} • Вход: <strong>${{ number_format((float)$openTrade->entry_price, 2) }}</strong> •
+                    Объём: {{ $openTrade->quantity }} BTC • Открыта: {{ $openTrade->opened_at }} UTC
+                </div>
             </div>
-            <div class="news-list">
-                @foreach($cryptoNews['headlines'] as $headline)
-                    @php
-                        $h_sent  = $headline['sentiment'];
-                        $h_icon  = $h_sent == 'positive' ? '🟢' : ($h_sent == 'negative' ? '🔴' : '⚪');
-                        $h_color = $h_sent == 'positive' ? '#3fb950' : ($h_sent == 'negative' ? '#ff6b6b' : '#8b949e');
-                    @endphp
-                    <div class="news-item" style="border-left-color: {{ $h_color }};">
-                        {{ $h_icon }} {{ $headline['title'] }}
-                        <div class="source">
-                            {{ $headline['source'] }}
-                            @if(!empty($headline['date']))
-                                • {{ date('d.m H:i', strtotime($headline['date'])) }}
-                            @endif
+            <div class="tag-open">В РЫНКЕ</div>
+        </div>
+    @endif
+
+    {{-- 1. ЭТАП 1: ГЛОБАЛЬНЫЙ ДНЕВНОЙ ТРЕНД (EMA5) --}}
+    @php $isShortTrend = (bool)($snapshot['trend_short'] ?? false); @endphp
+    <div class="card" style="border-left: 4px solid {{ $isShortTrend ? 'var(--red)' : 'var(--green)' }};">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+            <div>
+                <div class="card-title">1️⃣ Этап 1: Глобальный дневной тренд (EMA5)</div>
+                <div class="card-sub" style="margin-top: 4px;">
+                    @if($isShortTrend)
+                        Цена закрытия дня ниже EMA5 и EMA5 падает — <strong style="color: var(--green);">ШОРТ РАЗРЕШЁН</strong>
+                    @else
+                        Дневной тренд направлен вверх / флэт — <strong style="color: var(--red);">ШОРТЫ ЗАБЛОКИРОВАНЫ</strong>
+                    @endif
+                </div>
+            </div>
+            <div style="font-size: 24px; font-weight: 800; color: {{ $isShortTrend ? 'var(--red)' : 'var(--green)' }};">
+                @if($isShortTrend)
+                    📉 ВНИЗ (SHORT)
+                @else
+                    📈 ВВЕРХ (LONG)
+                @endif
+            </div>
+        </div>
+    </div>
+
+    {{-- 2. ЭТАП 2: КАСКАД КОЭФФИЦИЕНТОВ KF (1D -> 1H -> 15M) --}}
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">2️⃣ Этап 2: Каскад коэффициентов KF (1D → 1H → 15M)</div>
+            <div class="card-sub">{!! strip_tags($snapshot['verdict']['text'] ?? 'Ожидание') !!}</div>
+        </div>
+        <div class="tf-grid">
+             @foreach([
+                '1d'  => ['title' => '📅 1 ДЕНЬ',   'th_oth' => 20, 'th_old' => 35],
+                '1h'  => ['title' => '🕐 1 ЧАС',    'th_oth' => 10, 'th_old' => 85],
+                '15m' => ['title' => '⏱️ 15 МИНУТ', 'th_oth' => 30, 'th_old' => 55],
+            ] as $tf => $cfg)
+                <div class="tf-box">
+                    <div class="tf-head">
+                        <span>{{ $cfg['title'] }}</span>
+                        <span>Порог: &gt;{{ $cfg['th_oth'] }} / &gt;{{ $cfg['th_old'] }}</span>
+                    </div>
+                    @foreach(['BTCUSDT', 'ETHUSDT'] as $sym)
+                        @php
+                            $vOth = $kfLive[$sym][$tf] ?? 0;
+                            $vOld = $oldLive[$sym][$tf] ?? 0;
+                            $thOld = ($tf === '15m' && $sym === 'ETHUSDT') ? 70 : $cfg['th_old'];
+                            $isReady = ($vOth > $cfg['th_oth'] && $vOld > $thOld);
+                        @endphp
+                        <div class="sig-row">
+                            <span class="sig-sym">{{ $sym }}</span>
+                            <div class="sig-vals">
+                                <span class="badge {{ $vOth > $cfg['th_oth'] ? 'warm' : '' }}">OTH: {{ $vOth }}%</span>
+                                <span class="badge {{ $isReady ? 'hot' : ($vOld > $thOld ? 'warm' : '') }}">OLD: {{ $vOld }}%</span>
+                            </div>
                         </div>
-                    </div>
-                @endforeach
-            </div>
-        @else
-            <div style="color: #ff6b6b;">❌ {{ $cryptoNews['error'] ?? 'Нет данных' }}</div>
-        @endif
+                    @endforeach
+                </div>
+            @endforeach
+        </div>
     </div>
 
-    {{-- БЛОК 2: НАША МОДЕЛЬ --}}
-    <div class="section">
-        <div class="section-title">🎯 Наша модель (фильтр TP/SL)</div>
-        @if(!$modelResult)
-            <div style="color: #8b949e; font-size: 11px;">⏳ Нет сигнала от ботов</div>
-        @else
-            @php
-                $prob = $modelResult['probability_tp'];
-                $dec  = $modelResult['decision'];
-                $probPct = round($prob * 100, 1);
-                if ($dec === 'TAKE')       { $color = '#3fb950'; $emoji = '✅'; $label = 'ВХОД РАЗРЕШЁН'; }
-                elseif ($dec === 'MAYBE')  { $color = '#f0883e'; $emoji = '⚠️'; $label = 'ПОГРАНИЧНЫЙ'; }
-                else                       { $color = '#ff6b6b'; $emoji = '❌'; $label = 'ПРОПУСК'; }
-            @endphp
-            <div class="neural-grid">
-                <div class="neural-item">
-                    <div class="label">Вероятность TP</div>
-                    <div class="value" style="color: {{ $color }};">{{ $probPct }}%</div>
-                </div>
-                <div class="neural-item">
-                    <div class="label">Решение</div>
-                    <div class="value" style="color: {{ $color }};">{{ $emoji }} {{ $label }}</div>
-                </div>
-                <div class="neural-item">
-                    <div class="label">Порог</div>
-                    <div class="value" style="color: #8b949e;">{{ $modelResult['threshold'] }}</div>
-                </div>
-            </div>
-        @endif
-    </div>
-{{-- БЛОК: RSI-ИНДИКАТОРЫ --}}
-<div class="section">
-    <div class="section-title">📊 RSI-фильтр (текущая свеча)</div>
-
-    @if($indicators && isset($indicators['skipped']))
-        {{-- RSI не проверялся по условию $check_rsi --}}
-        <div style="color: #8b949e; font-size: 11px;">
-            ⏭ RSI не проверялся: {{ $indicators['reason'] }}
-            @if(($indicators['ml_prob'] ?? null) !== null)
-                <br>
-                <span style="font-size: 10px;">
-                    ML prob = <strong style="color: #f0f6fc;">{{ round($indicators['ml_prob'], 4) }}</strong>
-                    • dec = <strong style="color: #f0f6fc;">{{ $indicators['ml_dec'] }}</strong>
-                    • нужно: prob ∈ [0.83, 0.9) и ML SKIP
-                </span>
-            @endif
+    {{-- 3. ЭТАП 3: СВЕЧА c3 + ОНЛАЙН ML И RSI --}}
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">3️⃣ Этап 3: Фильтры свечи c3 + Онлайн ML и RSI</div>
+            <div class="card-sub">Свеча: {{ $snapshot['c3']['time'] ?? '—' }} UTC</div>
         </div>
-
-    @elseif($indicators && !isset($indicators['error']))
-        @php
-            $rsi       = $indicators['rsi'] ?? null;
-            $cum5      = $indicators['cum5'] ?? null;
-            $bb_pct_b  = $indicators['bb_pct_b'] ?? null;
-            $decision  = $indicators['decision'] ?? 'SKIP';
-
-            if ($decision === 'TAKE') {
-                $dec_color = '#3fb950';
-                $dec_label = '✅ TAKE';
-            } else {
-                $dec_color = '#ff6b6b';
-                $dec_label = '❌ SKIP';
-            }
-
-            if ($rsi !== null && $rsi < 20)      $rsi_color = '#ff6b6b';
-            elseif ($rsi !== null && $rsi < 30)  $rsi_color = '#f0883e';
-            elseif ($rsi !== null && $rsi < 70)  $rsi_color = '#3fb950';
-            else                                  $rsi_color = '#ff6b6b';
-
-            if ($cum5 !== null && $cum5 > -0.5)  $cum5_color = '#3fb950';
-            elseif ($cum5 !== null && $cum5 > -1.5) $cum5_color = '#f0883e';
-            else                                  $cum5_color = '#ff6b6b';
-        @endphp
-
-        <div class="neural-grid">
-            <div class="neural-item">
-                <div class="label">RSI(7)</div>
-                <div class="value" style="color: {{ $rsi_color }};">
-                    {{ $rsi !== null ? number_format($rsi, 1) : '—' }}
+        <div class="kpi-grid" style="margin-bottom: 0;">
+            <div class="kpi-card" style="background: var(--card-inner);">
+                <div class="label">Свеча c3 (Фитиль / Тело)</div>
+                <div class="val" style="font-size: 16px;">
+                    {{ $snapshot['c3']['wick'] ?? '—' }}% / {{ $snapshot['c3']['body'] ?? '—' }}%
                 </div>
+                <div class="hint">Норма: фитиль &le;0.5%, тело &ge;0.05%</div>
             </div>
-            <div class="neural-item">
-                <div class="label">cum5, %</div>
-                <div class="value" style="color: {{ $cum5_color }};">
-                    {{ $cum5 !== null ? (($cum5 > 0 ? '+' : '') . number_format($cum5, 2)) : '—' }}
+            <div class="kpi-card" style="background: var(--card-inner);">
+                <div class="label">Объём c3 (для 15m)</div>
+                <div class="val" style="font-size: 16px; color: {{ ($snapshot['c3']['vol'] ?? 0) > 120 ? 'var(--green)' : 'var(--muted)' }};">
+                    {{ $snapshot['c3']['vol'] ?? '—' }} BTC
                 </div>
+                <div class="hint">Порог 15m: &gt; 120.0 BTC</div>
             </div>
-            <div class="neural-item">
-                <div class="label">bb %B</div>
-                <div class="value" style="color: #f0f6fc;">
-                    {{ $bb_pct_b !== null ? number_format($bb_pct_b, 3) : '—' }}
-                </div>
-            </div>
-            <div class="neural-item">
-                <div class="label">Решение RSI</div>
-                <div class="value" style="color: {{ $dec_color }};">
-                    {{ $dec_label }}
-                </div>
-            </div>
-        </div>
-
-        @if(isset($indicators['signal_time']))
-            <div class="fg-time" style="margin-top: 6px;">
-                🕐 Свеча: {{ $indicators['signal_time'] }} UTC
-            </div>
-        @endif
-
-        @if(isset($indicators['thresholds']))
-            <div class="fg-detail" style="margin-top: 6px; font-size: 10px;">
-                <strong>Пороги:</strong>
-                RSI > {{ $indicators['thresholds']['rsi_min'] }} •
-                cum5: [{{ $indicators['thresholds']['cum5_min'] }}, {{ $indicators['thresholds']['cum5_max'] }}] •
-                bb%B: [{{ $indicators['thresholds']['bb_pct_b_min'] }}, {{ $indicators['thresholds']['bb_pct_b_max'] }}]
-            </div>
-        @endif
-
-    @else
-        <div style="color: #8b949e; font-size: 11px;">
-            ⏳ Нет данных (не удалось загрузить 15m свечи)
-        </div>
-    @endif
+   <div class="kpi-card" style="background: var(--card-inner);">
+                <div class="label">Онлайн ML (Вероятность TP)</div>
+                @php $mp = $snapshot['ml_prob'] ?? null; @endphp
+          <div class="val" style="font-size: 18px; color: {{ $mp === null ? 'var(--muted)' : ($mp >= 0.80 ? 'var(--green)' : 'var(--orange)') }};">
+    {{ $mp !== null ? number_format($mp * 100, 2) . '%' : 'Ожидание' }}
 </div>
-    {{-- БЛОК 3: KF-СИГНАЛЫ --}}
-    <div class="section">
-        <div class="section-title">📊 KF-сигналы (вероятность падения)</div>
-        <div class="kf-grid">
-            @foreach(['1d' => '📊 1 ДЕНЬ', '1h' => '🕐 1 ЧАС', '15m' => '⏱️ 15 МИНУТ'] as $tf => $label)
-                <div class="kf-card">
-                    <div class="tf">{{ $label }}</div>
-                    <div class="kf-content">
-                        <table>
-                            <tbody>
-                            @foreach(['BTCUSDT', 'ETHUSDT'] as $sym)
-                                @php $row = $kfLive[$sym][$tf] ?? null; @endphp
-                                <tr>
-                                    <td>
-                                        <strong>{{ $sym }}</strong>:
-                                        @if($row)
-                                            {{ $row['kf'] }}%
-                                        @else
-                                            <span style="color:#8b949e;">нет данных</span>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @endforeach
-                            </tbody>
-                        </table>
-                    </div>
+<div class="hint">Порог входа: &ge; 80.0% ({{ $snapshot['ml_dec'] ?? 'ЖДЁМ СИГНАЛ' }})</div>  </div>
+ <div class="kpi-card" style="background: var(--card-inner);">
+                <div class="label">Онлайн RSI(7) (Добор)</div>
+                @php $rv = $snapshot['rsi'] ?? null; @endphp
+                <div class="val" style="font-size: 18px; color: {{ ($rv !== null && $rv > 15) ? 'var(--green)' : 'var(--red)' }};">
+                    {{ $rv !== null ? number_format($rv, 1) : '—' }}
                 </div>
-            @endforeach
+                <div class="hint">Окно ML [82–85%) + RSI &gt; 15 ({{ $snapshot['rsi_dec'] ?? '—' }})</div>
+            </div>
         </div>
-    </div>
 
-    {{-- БЛОК 4: СЛИВ ПО ТРЁМ --}}
-    <div class="section">
-        <div class="section-title">📊 Слив по трем (слив по тренду)</div>
-        <div class="kf-grid">
-            @foreach(['1d' => '📊 1 ДЕНЬ', '1h' => '🕐 1 ЧАС', '15m' => '⏱️ 15 МИНУТ'] as $tf => $label)
-                <div class="kf-card">
-                    <div class="tf">{{ $label }}</div>
-                    <div class="kf-content">
-                        <table>
-                            <tbody>
-                            @foreach(['BTCUSDT', 'ETHUSDT'] as $sym)
-                                @php $row = $oldLive[$sym][$tf] ?? null; @endphp
-                                <tr>
-                                    <td>
-                                        <strong>{{ $sym }}</strong>:
-                                        @if($row)
-                                            {{ $row['kf'] }}%
-                                        @else
-                                            <span style="color:#8b949e;">—</span>
-                                        @endif
-                                    </td>
-                                </tr>
-                            @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            @endforeach
-        </div>
-    </div>
+ {{-- ВИЗУАЛИЗАЦИЯ 3 СВЕЧЕЙ (c1, c2, c3) + ПРОГНОЗ СЛЕДУЮЩЕЙ (c4*) --}}
+        @php
+            $bars = $snapshot['c3']['bars'] ?? [];
+            $forecast = $snapshot['c3']['forecast'] ?? null;
+            $allBars = $bars;
+            if (count($bars) === 3 && is_array($forecast)) {
+                $allBars[] = array_merge($forecast, ['vol' => null, 'is_forecast' => true]);
+            }
+        @endphp
+        @if(count($allBars) >= 3)
+            @php
+                $allHigh = max(array_column($allBars, 'high'));
+                $allLow  = min(array_column($allBars, 'low'));
+                $range   = ($allHigh - $allLow) ?: 1;
+                $W = 620; $H = 175; $padTop = 18; $padBot = 28;
+                $chartH = $H - $padTop - $padBot;
+                $yPos = fn($price) => $padTop + (($allHigh - $price) / $range) * $chartH;
+            @endphp
+            <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; align-items: center;">
+                <div style="background: var(--card-inner); border: 1px solid var(--border); border-radius: 8px; padding: 10px;">
+                    <svg viewBox="0 0 {{ $W }} {{ $H }}" style="width: 100%; height: 175px; display: block;">
+                        <line x1="60" y1="{{ $padTop }}" x2="{{ $W - 15 }}" y2="{{ $padTop }}" stroke="#232936" stroke-dasharray="3,3" />
+                        <text x="55" y="{{ $padTop + 4 }}" fill="#848d9b" font-size="10" text-anchor="end">${{ number_format($allHigh, 1) }}</text>
 
-    {{-- БЛОК 5: ИСТОРИЯ KF-СИГНАЛОВ --}}
-    <div class="history-section">
-        <div class="header">📜 История KF-сигналов</div>
-        <div class="layer">
-            <div class="kf-grid">
-                <div class="kf-card">
-                    <div class="tf">📊 1 ДЕНЬ</div>
-                    <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
-                        <tbody>
-                        @forelse($hist1d as $row)
-                            <tr>
-                                <td>{{ $row->Nazvanie }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 55 ? 'danger' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->data }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
-                        </tbody>
-                    </table>
+                        <line x1="60" y1="{{ $padTop + $chartH }}" x2="{{ $W - 15 }}" y2="{{ $padTop + $chartH }}" stroke="#232936" stroke-dasharray="3,3" />
+                        <text x="55" y="{{ $padTop + $chartH + 4 }}" fill="#848d9b" font-size="10" text-anchor="end">${{ number_format($allLow, 1) }}</text>
+
+                        @foreach($allBars as $idx => $b)
+                            @php
+                                $cx = 120 + $idx * 135;
+                                $isFc = !empty($b['is_forecast']);
+                                $isRed = $b['close'] < $b['open'];
+                                $color = $isRed ? '#f6465d' : '#0ecb81';
+                                $yHigh = $yPos($b['high']);
+                                $yLow  = $yPos($b['low']);
+                                $yTop  = $yPos(max($b['open'], $b['close']));
+                                $yBot  = $yPos(min($b['open'], $b['close']));
+                                $bodyH = max(3, $yBot - $yTop);
+                            @endphp
+
+                            @if($idx === 2)
+                                <rect x="{{ $cx - 38 }}" y="6" width="76" height="{{ $H - 12 }}" rx="6" fill="rgba(240,185,11,0.06)" stroke="rgba(240,185,11,0.25)" />
+                            @elseif($isFc)
+                                <line x1="{{ $cx - 67 }}" y1="8" x2="{{ $cx - 67 }}" y2="{{ $H - 10 }}" stroke="#388bfd" stroke-dasharray="4,4" opacity="0.5" />
+                                <rect x="{{ $cx - 42 }}" y="6" width="84" height="{{ $H - 12 }}" rx="6" fill="rgba(56,139,253,0.07)" stroke="rgba(56,139,253,0.35)" stroke-dasharray="3,3" />
+                            @endif
+
+                            {{-- Фитиль --}}
+                            <line x1="{{ $cx }}" y1="{{ $yHigh }}" x2="{{ $cx }}" y2="{{ $yLow }}"
+                                  stroke="{{ $color }}" stroke-width="2"
+                                  @if($isFc) stroke-dasharray="3,2" opacity="0.85" @endif />
+
+                            {{-- Тело свечи --}}
+                            <rect x="{{ $cx - 17 }}" y="{{ $yTop }}" width="34" height="{{ $bodyH }}" rx="2"
+                                  fill="{{ $isFc ? 'none' : $color }}"
+                                  stroke="{{ $color }}" stroke-width="{{ $isFc ? '2' : '0' }}"
+                                  @if($isFc) stroke-dasharray="4,2" @endif />
+
+                            @if($isFc)
+                                <rect x="{{ $cx - 17 }}" y="{{ $yTop }}" width="34" height="{{ $bodyH }}" rx="2" fill="{{ $color }}" opacity="0.22" />
+                            @endif
+
+                            <text x="{{ $cx }}" y="{{ $H - 8 }}"
+                                  fill="{{ $isFc ? '#388bfd' : ($idx === 2 ? '#f0b90b' : '#848d9b') }}"
+                                  font-size="11" font-weight="700" text-anchor="middle">
+                                {{ $b['label'] }} ({{ $b['time'] }})
+                            </text>
+                        @endforeach
+                    </svg>
                 </div>
-                <div class="kf-card">
-                    <div class="tf">🕐 1 ЧАС</div>
+
+                <div class="table-wrap">
                     <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
-                        <tbody>
-                        @forelse($hist1h as $row)
+                        <thead>
                             <tr>
-                                <td>{{ $row->Nazvanie }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 45 ? 'warning' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->data }}</td>
+                                <th>Свеча</th>
+                                <th>Open</th>
+                                <th>High</th>
+                                <th>Low</th>
+                                <th>Close</th>
+                                <th>Объём / ATR</th>
                             </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
-                        </tbody>
-                    </table>
-                </div>
-                <div class="kf-card">
-                    <div class="tf">⏱️ 15 МИНУТ</div>
-                    <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
+                        </thead>
                         <tbody>
-                        @forelse($hist15m as $row)
-                            <tr>
-                                <td>{{ $row->Nazvanie }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 45 ? 'warning' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->data }}</td>
+                        @foreach($allBars as $idx => $b)
+                            @php $isFc = !empty($b['is_forecast']); @endphp
+                            <tr style="{{ $isFc ? 'background: rgba(56,139,253,0.09);' : ($idx === 2 ? 'background: rgba(240,185,11,0.07);' : '') }}">
+                                <td>
+                                    <strong style="{{ $isFc ? 'color: var(--blue);' : '' }}">{{ $b['label'] }}</strong>
+                                    <span style="color: var(--muted); font-size: 10px;">{{ $b['time'] }}</span>
+                                </td>
+                                <td>${{ number_format($b['open'], 1) }}</td>
+                                <td>${{ number_format($b['high'], 1) }}</td>
+                                <td>${{ number_format($b['low'], 1) }}</td>
+                                <td style="color: {{ $b['close'] < $b['open'] ? 'var(--red)' : 'var(--green)' }}; font-weight: 700;">
+                                    ${{ number_format($b['close'], 1) }}
+                                    @if($isFc && isset($b['chg_pct']))
+                                        <span style="font-size: 10px;">({{ $b['chg_pct'] >= 0 ? '+' : '' }}{{ $b['chg_pct'] }}%)</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    @if($isFc)
+                                        <span style="color: var(--blue); font-size: 11px;">ATR ${{ $b['atr'] ?? '—' }}</span>
+                                    @else
+                                        <strong>{{ $b['vol'] }}</strong> BTC
+                                    @endif
+                                </td>
                             </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
+                        @endforeach
                         </tbody>
                     </table>
                 </div>
             </div>
+        @endif
+    
+    </div>
+
+    {{-- 4. ЭТАП 4: СТАТИСТИКА И СДЕЛКИ С ЧИСТОГО ЛИСТА --}}
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="label">4️⃣ Чистый PnL</div>
+            <div class="val" style="color: {{ $stats['pnl'] >= 0 ? 'var(--green)' : 'var(--red)' }};">
+                {{ $stats['pnl'] >= 0 ? '+' : '' }}${{ number_format($stats['pnl'], 2) }}
+            </div>
+            <div class="hint">Ср. сделка: {{ $stats['avg'] >= 0 ? '+' : '' }}${{ number_format($stats['avg'], 2) }}</div>
+        </div>
+        <div class="kpi-card">
+            <div class="label">Винрейт (Winrate)</div>
+            <div class="val">{{ $stats['winrate'] }}%</div>
+            <div class="hint">Эталон бэктеста: 84.75%</div>
+        </div>
+        <div class="kpi-card">
+            <div class="label">Закрыто сделок</div>
+            <div class="val">{{ $stats['total'] }}</div>
+            <div class="hint">
+                <span style="color: var(--green);">{{ $stats['wins'] }} плюс</span> /
+                <span style="color: var(--red);">{{ $stats['losses'] }} минус</span>
+            </div>
+        </div>
+        <div class="kpi-card">
+            <div class="label">Последний тик демона</div>
+            <div class="val" style="font-size: 12px; line-height: 1.4; font-weight: 600; color: var(--muted);">
+                {{ \Illuminate\Support\Str::limit($daemonStatus['last_line'], 55) }}
+            </div>
+            <div class="hint">Обновлено: {{ $snapshot['updated_at'] ?? '—' }}</div>
         </div>
     </div>
 
-    {{-- БЛОК 6: ИСТОРИЯ ПО ТРЁМ --}}
-    <div class="history-section">
-        <div class="header">📜 История по трём</div>
-        <div class="layer">
-            <div class="kf-grid">
-                <div class="kf-card">
-                    <div class="tf">📅 1 ДЕНЬ</div>
-                    <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
-                        <tbody>
-                        @forelse($histOld1d as $row)
-                            <tr>
-                                <td>{{ $row->symbol }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 55 ? 'danger' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->created_at }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
-                        </tbody>
-                    </table>
-                </div>
-                <div class="kf-card">
-                    <div class="tf">🕐 1 ЧАС</div>
-                    <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
-                        <tbody>
-                        @forelse($histOld1h as $row)
-                            <tr>
-                                <td>{{ $row->symbol }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 45 ? 'warning' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->created_at }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
-                        </tbody>
-                    </table>
-                </div>
-                <div class="kf-card">
-                    <div class="tf">⏱️ 15 МИНУТ</div>
-                    <table>
-                        <thead><tr><th>Монета</th><th>KF</th><th>Дата UTC</th></tr></thead>
-                        <tbody>
-                        @forelse($histOld15m as $row)
-                            <tr>
-                                <td>{{ $row->symbol }}</td>
-                                <td><span class="signal-tag {{ $row->kf > 45 ? 'warning' : 'none' }}">{{ round($row->kf, 1) }}%</span></td>
-                                <td style="font-size: 10px; color: #8b949e;">{{ $row->created_at }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="3" style="text-align:center;padding:20px;color:#8b949e;">Нет данных</td></tr>
-                        @endforelse
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+    <div class="card">
+        <div class="card-header">
+            <div class="card-title">💼 Журнал сделок</div>
+            <div class="card-sub">Последние 15 ордеров</div>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Режим</th>
+                        <th>Вход ($)</th>
+                        <th>Выход ($)</th>
+                        <th>ML Prob</th>
+                        <th>Исход</th>
+                        <th>PnL ($)</th>
+                        <th>Время открытия (UTC)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                @forelse($recentTrades as $t)
+                    <tr>
+                        <td style="color: var(--muted);">#{{ $t['id'] }}</td>
+                        <td><strong>{{ strtoupper($t['mode']) }}</strong></td>
+                        <td>${{ number_format($t['entry_price'], 2) }}</td>
+                        <td>{{ $t['exit_price'] ? '$' . number_format($t['exit_price'], 2) : '—' }}</td>
+                        <td>{{ $t['ml_prob'] !== null ? number_format($t['ml_prob'], 4) : '—' }}</td>
+                        <td>
+                            @if($t['status'] === 'open')
+                                <span class="tag-open">В РЫНКЕ</span>
+                            @elseif(($t['pnl'] ?? 0) > 0)
+                                <span class="tag-win">{{ $t['exit_reason'] }}</span>
+                            @else
+                                <span class="tag-loss">{{ $t['exit_reason'] }}</span>
+                            @endif
+                        </td>
+                        <td style="font-weight: 700; color: {{ ($t['pnl'] ?? 0) >= 0 ? 'var(--green)' : 'var(--red)' }};">
+                            @if($t['pnl'] !== null)
+                                {{ $t['pnl'] >= 0 ? '+' : '' }}${{ number_format($t['pnl'], 2) }}
+                            @else
+                                —
+                            @endif
+                        </td>
+                        <td style="color: var(--muted); font-size: 11px;">{{ $t['opened_at'] }}</td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="8" style="text-align: center; padding: 24px; color: var(--muted);">
+                            Сделок пока нет — бот ждёт первый сигнал по фильтру EMA5
+                        </td>
+                    </tr>
+                @endforelse
+                </tbody>
+            </table>
         </div>
     </div>
 
-    {{-- ============================================ --}}
-    {{-- БЛОК 7: AI-АНАЛИЗ (НОВЫЙ) --}}
-    {{-- ============================================ --}}
-    @if($latestAnalysis)
-    <div class="history-section">
-        <div class="header">🤖 Последний AI-анализ</div>
-        <div class="layer" style="max-height: 500px;">
-            <div style="font-size: 10px; color: #8b949e; margin-bottom: 8px;">
-                📅 {{ $latestAnalysis['date']?->format('d.m.Y H:i') ?? $latestAnalysis['file'] }}
-            </div>
-            <div style="font-size: 11px; color: #c9d1d9; line-height: 1.6; white-space: pre-wrap; background: #0d1117; padding: 12px; border-radius: 4px;">
-{{ $latestAnalysis['content'] }}
-            </div>
-        </div>
-    </div>
-    @endif
 
-    <div class="update-info">🔄 Автообновление каждые 15 минут</div>
 
 </div>
 
 <script>
-function scheduleReload() {
+function updateTimer() {
     const now = new Date();
-    const minutes = now.getMinutes();
+    const min = now.getMinutes();
+    const sec = now.getSeconds();
+    const remMin = 14 - (min % 15);
+    const remSec = 59 - sec;
 
-    let nextMinute = Math.ceil(minutes / 15) * 15;
-    if (nextMinute === minutes) nextMinute += 15;
-    if (nextMinute >= 60) nextMinute = 0;
+    const mm = String(remMin).padStart(2, '0');
+    const ss = String(remSec).padStart(2, '0');
+    const el = document.getElementById('countdown');
+    if (el) el.textContent = mm + ':' + ss;
 
-    const target = new Date();
-    target.setMinutes(nextMinute);
-    target.setSeconds(0);
-    target.setMilliseconds(0);
-
-    if (nextMinute === 0) {
-        target.setHours(now.getHours() + 1);
+    if (remMin === 0 && remSec === 0) {
+        setTimeout(() => location.reload(), 4500);
     }
-    const delay = target.getTime() - now.getTime() + 3000;
-    setTimeout(() => location.reload(), delay);
 }
-
-scheduleReload();
+setInterval(updateTimer, 1000);
+updateTimer();
 </script>
-
 </body>
 </html>

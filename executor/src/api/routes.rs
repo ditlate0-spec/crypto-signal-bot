@@ -48,6 +48,8 @@ pub struct ExecuteRequest {
     #[serde(default = "default_trail_callback")]
     pub trail_callback_rate: f64,
     pub idempotency_key: String,
+    #[serde(default)]
+    pub be_trigger_percent: Option<f64>,
 }
 
 fn default_trail_activate() -> f64 { 0.2 }
@@ -83,6 +85,7 @@ async fn execute(
         trail_activate_percent: req.trail_activate_percent,
         trail_callback_rate: req.trail_callback_rate,
         idempotency_key: req.idempotency_key.clone(),
+        be_trigger_percent: req.be_trigger_percent,
     };
 
     match execute_trade(state.binance.clone(), state.store.clone(), trade_req, state.dry_run).await {

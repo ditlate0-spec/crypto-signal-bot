@@ -13,6 +13,9 @@ pub struct TradeRequest {
     pub trail_activate_percent: f64,
     pub trail_callback_rate: f64,
     pub idempotency_key: String,
+    #[serde(default)]
+    
+    pub be_trigger_percent: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -259,7 +262,67 @@ pub async fn execute_trade(
             None
         }
     };
+  // ============================================
+    // 9.5. БЕЗУБЫТОК ПО НИЗУ 4-Й СВЕЧИ (fc_Low)
+    // ============================================
+    if let Some(be_pct) = req.be_trigger_percent {
+        if be_pct > 0.0 {
+            let be_trigger_price = round_to_tick(
+                entry_price * (1.0 - be_pct / 100.0),
+                rules.tick_size,
+            );
+let be_sl_price = round_to_tick(
+    entry_price * (1.0 - 0.11 / 100.0),
+    rules.tick_size,
+);
+            let client_be = Arc::clone(&client);
+            let sym_be    = req.symbol.clone();
+            let old_sl_id = sl_order.algo_id;
 
+            tokio::spawn(async move {
+                tracing::info!(
+                    symbol = %sym_be,
+                    be_trigger_price,
+                    be_sl_price,
+                    "C4 breakeven watcher started"
+                );
+                // Следим до 8 часов (макс. длительность сделки)
+                for _ in 0..72000 {
+                    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+
+                    // Проверяем, открыта ли ещё позиция
+                    match client_be.get_position(&sym_be).await {
+                        Ok(Some(_)) => {}
+                        Ok(None) => {
+                            tracing::info!("position closed before C4 breakeven trigger");
+                            break;
+                        }
+                        Err(_) => continue,
+                    }
+
+                    if let Ok(cur_px) = client_be.get_price(&sym_be).await {
+                        if cur_px <= be_trigger_price {
+                            tracing::info!(
+                                cur_px,
+                                be_trigger_price,
+                                "C4 low reached! Moving SL to breakeven"
+                            );
+                            let _ = client_be.cancel_algo_order(&sym_be, old_sl_id).await;
+                            match client_be.set_stop_loss(&sym_be, be_sl_price).await {
+                                Ok(new_sl) => tracing::info!(
+                                    new_sl_id = new_sl.algo_id,
+                                    be_sl_price,
+                                    "SL moved to breakeven successfully"
+                                ),
+                                Err(e) => tracing::error!(error = %e, "failed to set breakeven SL"),
+                            }
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    }
     // ============================================
     // 10. РЕЗУЛЬТАТ
     // ============================================

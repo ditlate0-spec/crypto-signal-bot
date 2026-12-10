@@ -10,8 +10,17 @@ services:
       - ./:/var/www
     networks:
       - botcoin
+    dns:
+      - 8.8.8.8
+      - 8.8.4.4
     environment:
       EXECUTOR_URL: http://executor:8080
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        (while true; do python3 /var/www/python/ml_server.py >> /var/www/storage/logs/ml_server.log 2>&1; sleep 2; done) &
+        (sleep 3; while true; do php /var/www/artisan bot:loop >> /var/www/storage/logs/bot_loop.log 2>&1; sleep 5; done) &
+        exec php-fpm
     depends_on:
       db:
         condition: service_healthy
@@ -85,8 +94,6 @@ services:
     dns:
       - 8.8.8.8
       - 8.8.4.4
-    extra_hosts:
-      - "fstream.testnet.binancefuture.com:52.87.123.45"
     healthcheck:
       test: ["CMD", "/app/executor", "health"]
       interval: 5s

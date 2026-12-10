@@ -1,9 +1,9 @@
 """
-predict_one.py — только ML-модель.
-RSI-фильтр убран — работает через check_indicators.php.
+predict_one.py — только ML-модель + прогноз 4-й свечи (c4_regressor).
+RSI-фильтр убран — работает через check_indicators.php / IndicatorsService.
 
 Вход: JSON с signal_time, entry_price, candles, kf_data.
-Выход: JSON с probability_tp, decision, source.
+Выход: JSON с probability_tp, decision, source, c4_pred.
 """
 
 import sys
@@ -17,8 +17,9 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH    = os.path.join(BASE_DIR, "tp_filter_model.pkl")
 FEATURES_PATH = os.path.join(BASE_DIR, "tp_filter_features.pkl")
 SCALER_PATH   = os.path.join(BASE_DIR, "tp_filter_scaler.pkl")
+C4_MODEL_PATH = os.path.join(BASE_DIR, "c4_regressor.pkl")
 
-DEFAULT_THRESHOLD = 0.9
+DEFAULT_THRESHOLD = 0.80
 MAYBE_MARGIN = 0.01
 
 if not os.path.exists(MODEL_PATH):
@@ -34,10 +35,17 @@ _feature_names = joblib.load(FEATURES_PATH)
 
 if os.path.exists(SCALER_PATH):
     _scaler = joblib.load(SCALER_PATH)
-    print(f"INFO: scaler loaded", file=sys.stderr)
+    print("INFO: scaler loaded", file=sys.stderr)
 else:
     _scaler = None
-    print(f"INFO: no scaler", file=sys.stderr)
+    print("INFO: no scaler", file=sys.stderr)
+
+if os.path.exists(C4_MODEL_PATH):
+    _c4_models = joblib.load(C4_MODEL_PATH)
+    print("INFO: c4_regressor loaded", file=sys.stderr)
+else:
+    _c4_models = None
+    print("INFO: no c4_regressor", file=sys.stderr)
 
 THRESHOLD = DEFAULT_THRESHOLD
 
@@ -138,7 +146,6 @@ def predict(data):
     else:
         X_arr = X.values
 
-    # Пробуем сначала predict_proba (LGBM), потом decision_function (OneClass)
     try:
         proba_a = float(_model.predict_proba(X_arr)[0, 1])
     except AttributeError:
@@ -154,11 +161,49 @@ def predict(data):
     else:
         decision = "SKIP"
 
+    c4_pred = None
+    if _c4_models is not None:
+        c1, c2, c3 = data['candles']
+        signal_time = pd.to_datetime(data['signal_time'])
+
+        o1, h1, l1, cl1, v1 = float(c1['open']), float(c1['high']), float(c1['low']), float(c1['close']), float(c1['vol'])
+        o2, h2, l2, cl2, v2 = float(c2['open']), float(c2['high']), float(c2['low']), float(c2['close']), float(c2['vol'])
+        o3, h3, l3, cl3, v3 = float(c3['open']), float(c3['high']), float(c3['low']), float(c3['close']), float(c3['vol'])
+
+        ret1 = (cl1 - o1) / o1 * 100.0
+        ret2 = (cl2 - o2) / o2 * 100.0
+        ret3 = (cl3 - o3) / o3 * 100.0
+        rng1 = (h1 - l1) / o1 * 100.0
+        rng2 = (h2 - l2) / o2 * 100.0
+        rng3 = (h3 - l3) / o3 * 100.0
+        lw3 = (min(o3, cl3) - l3) / o3 * 100.0
+        uw3 = (h3 - max(o3, cl3)) / o3 * 100.0
+        vr31 = v3 / v1 if v1 > 0 else 1.0
+        vr32 = v3 / v2 if v2 > 0 else 1.0
+        atr_est = float(np.mean([rng1, rng2, rng3]))
+
+        x_c4 = np.array([[
+            ret1, ret2, ret3, rng1, rng2, rng3,
+            lw3, uw3, vr31, vr32, vr32,
+            ret3 - ret2, ret1 + ret2 + ret3, atr_est, int(signal_time.hour)
+        ]], dtype=np.float32)
+
+        p_cl = float(_c4_models["close_pct"].predict(x_c4)[0])
+        p_lo = float(_c4_models["low_pct"].predict(x_c4)[0])
+        p_hi = float(_c4_models["high_pct"].predict(x_c4)[0])
+
+        c4_pred = {
+            "close_pct": round(p_cl, 4),
+            "low_pct": round(min(p_lo, p_cl, 0.0), 4),
+            "high_pct": round(max(p_hi, p_cl, 0.0), 4),
+        }
+
     return {
         "probability_tp": proba_a,
         "threshold": THRESHOLD,
         "decision": decision,
         "source": "ml",
+        "c4_pred": c4_pred,
     }
 
 
@@ -178,7 +223,10 @@ def main():
         sys.exit(3)
 
     try:
-        result = predict(data)
+        if isinstance(data, list):
+            result = [predict(item) for item in data]
+        else:
+            result = predict(data)
     except Exception as e:
         print(f"ERROR: {e}", file=sys.stderr)
         result = {"probability_tp": None, "threshold": THRESHOLD, "decision": "ERROR", "error": str(e)}
@@ -186,7 +234,8 @@ def main():
     with open(output_path, 'w', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False)
 
-    print(json.dumps(result, ensure_ascii=False))
+    if not isinstance(data, list):
+        print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

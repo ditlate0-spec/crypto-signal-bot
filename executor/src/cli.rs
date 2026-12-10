@@ -91,6 +91,7 @@ pub async fn run(cmd: Command) -> Result<()> {
                 trail_activate_percent: 0.22,
                 trail_callback_rate: 0.1,
                 idempotency_key: key,
+                be_trigger_percent: None,
             };
 
              let result = execute_trade(Arc::new(client), store, req, cfg.dry_run).await?;

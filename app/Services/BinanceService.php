@@ -2,19 +2,74 @@
 
 namespace App\Services;
 
-use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Cache;
 
 class BinanceService
 {
     private string $apiKey;
     private string $secretKey;
     private string $baseUrl;
+    private $curlHandle = null;
 
     public function __construct()
     {
         $this->apiKey    = config('services.binance.key');
         $this->secretKey = config('services.binance.secret');
-        $this->baseUrl   = config('services.binance.base_url', 'https://testnet.binancefuture.com');
+        $this->baseUrl   = config('services.binance.base_url', 'https://binance.com');
+    }
+
+    public function __destruct()
+    {
+        if ($this->curlHandle !== null) {
+            curl_close($this->curlHandle);
+            $this->curlHandle = null;
+        }
+    }
+
+    // ============================================
+    // БЫСТРЫЙ HTTP С ПОСТОЯННЫМ KEEP-ALIVE СОКЕТОМ
+    // ============================================
+    private function fastHttp(string $method, string $url, array $headers = [], ?string $postBody = null): array
+    {
+        if ($this->curlHandle === null) {
+            $this->curlHandle = curl_init();
+            curl_setopt_array($this->curlHandle, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_TIMEOUT        => 15,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TCP_KEEPALIVE  => 1,
+                CURLOPT_TCP_KEEPIDLE   => 30,
+                CURLOPT_TCP_KEEPINTVL  => 15,
+                CURLOPT_ENCODING       => '', // gzip/deflate сжатие
+                CURLOPT_SSL_VERIFYPEER => true,
+            ]);
+        }
+
+        curl_setopt($this->curlHandle, CURLOPT_URL, $url);
+        curl_setopt($this->curlHandle, CURLOPT_CUSTOMREQUEST, $method);
+        curl_setopt($this->curlHandle, CURLOPT_HTTPHEADER, $headers);
+
+        if ($method === 'POST' && $postBody !== null) {
+            curl_setopt($this->curlHandle, CURLOPT_POSTFIELDS, $postBody);
+        } else {
+            curl_setopt($this->curlHandle, CURLOPT_POSTFIELDS, null);
+        }
+
+        $raw      = curl_exec($this->curlHandle);
+        $httpCode = curl_getinfo($this->curlHandle, CURLINFO_HTTP_CODE);
+        $err      = curl_error($this->curlHandle);
+
+        if ($raw === false) {
+            curl_close($this->curlHandle);
+            $this->curlHandle = null;
+            return ['ok' => false, 'error' => $err ?: 'curl_exec failed', 'status' => 0, 'json' => null];
+        }
+
+        return [
+            'ok'     => true,
+            'status' => $httpCode,
+            'json'   => json_decode($raw, true),
+        ];
     }
 
     // ============================================
@@ -33,27 +88,23 @@ class BinanceService
             $queryString = http_build_query($params, '', '&', PHP_QUERY_RFC3986);
         }
 
-        $url = $this->baseUrl . $endpoint;
+        $url     = $this->baseUrl . $endpoint;
+        $headers = ['X-MBX-APIKEY: ' . $this->apiKey];
 
-        $request = Http::withHeaders(['X-MBX-APIKEY' => $this->apiKey])
-            ->timeout(15);
-
-       try {
-    if ($method === 'GET') {
-        $response = $request->get($url . '?' . $queryString);
-    } elseif ($method === 'DELETE') {
-        $response = $request->delete($url . '?' . $queryString);
-    } else {
-        $response = $request->asForm()->post($url, $this->parseQuery($queryString));
-    }
-}
-        
-        catch (\Throwable $e) {
-            return ['success' => false, 'error' => $e->getMessage()];
+        if ($method === 'GET' || $method === 'DELETE') {
+            $fullUrl = $queryString !== '' ? ($url . '?' . $queryString) : $url;
+            $res     = $this->fastHttp($method, $fullUrl, $headers);
+        } else {
+            $headers[] = 'Content-Type: application/x-www-form-urlencoded';
+            $res       = $this->fastHttp('POST', $url, $headers, $queryString);
         }
 
-        $result   = $response->json();
-        $httpCode = $response->status();
+        if (!$res['ok']) {
+            return ['success' => false, 'error' => $res['error']];
+        }
+
+        $result   = $res['json'];
+        $httpCode = $res['status'];
 
         $code = $result['code'] ?? 0;
         $allowedCodes = [0, 200, -4046]; // -4046 = "No need to change margin type"
@@ -70,13 +121,6 @@ class BinanceService
         return ['success' => true, 'data' => $result];
     }
 
-    private function parseQuery(string $queryString): array
-    {
-        $out = [];
-        parse_str($queryString, $out);
-        return $out;
-    }
-
     // ============================================
     // ПУБЛИЧНЫЕ МЕТОДЫ
     // ============================================
@@ -89,9 +133,15 @@ class BinanceService
         return ['success' => true, 'price' => (float)$result['data']['price']];
     }
 
-    // Инфо о символе (stepSize, tickSize, minNotional)
+    // Инфо о символе (кэшируем на 24 часа, чтобы не качать 2 МБ на каждой сделке)
     public function getExchangeInfo(string $symbol): array
     {
+        $cacheKey = 'binance_exchange_info_' . md5($this->baseUrl . '_' . $symbol);
+
+        if (Cache::has($cacheKey)) {
+            return Cache::get($cacheKey);
+        }
+
         $result = $this->request('GET', '/fapi/v1/exchangeInfo', [], false);
         if (!$result['success']) return $result;
 
@@ -107,12 +157,15 @@ class BinanceService
                     if ($f['filterType'] === 'MIN_NOTIONAL')  $minNotional = (float)$f['notional'];
                 }
 
-                return [
+                $info = [
                     'success'     => true,
                     'stepSize'    => $stepSize,
                     'tickSize'    => $tickSize,
                     'minNotional' => $minNotional,
                 ];
+
+                Cache::put($cacheKey, $info, 86400);
+                return $info;
             }
         }
 
@@ -229,63 +282,157 @@ class BinanceService
             'workingType'   => 'MARK_PRICE',
         ]);
     }
+
     // Trailing Stop
-  public function setTrailingStop(string $symbol, float $quantity, string $activationPrice, float $callbackRate): array
-{
-    return $this->request('POST', '/fapi/v1/algoOrder', [
-        'algoType'      => 'CONDITIONAL',
-        'symbol'        => $symbol,
-        'side'          => 'BUY',
-        'type'          => 'TRAILING_STOP_MARKET',
-        'quantity'      => $quantity,
-        'activatePrice' => $activationPrice,
-        'callbackRate'  => $callbackRate,
-        'workingType'   => 'MARK_PRICE',
-    ]);
+    public function setTrailingStop(string $symbol, float $quantity, string $activationPrice, float $callbackRate): array
+    {
+        return $this->request('POST', '/fapi/v1/algoOrder', [
+            'algoType'      => 'CONDITIONAL',
+            'symbol'        => $symbol,
+'side'          => 'BUY',
+'type'          => 'TRAILING_STOP_MARKET',
+'quantity'      => $quantity,
+'activatePrice' => $activationPrice,
+'callbackRate'  => $callbackRate,
+'workingType'   => 'MARK_PRICE',
+]);
 }
-
-    public function cancelAllAlgoOrders(string $symbol): array
+public function cancelAllAlgoOrders(string $symbol): array
+{
+return $this->request('DELETE', '/fapi/v1/algoOpenOrders', [
+'symbol' => $symbol,
+]);
+}
+// Отменить ВСЕ открытые ордера по символу (обычные + условные + Algo)
+public function cancelAllOpenOrders(string $symbol): array
+{
+return $this->request('DELETE', '/fapi/v1/allOpenOrders', [
+'symbol' => $symbol,
+]);
+}
+// Баланс
+public function getBalance(): array
+{
+$result = $this->request('GET', '/fapi/v2/balance');
+if (!$result['success']) return $result;
+foreach ($result['data'] as $b) {
+if ($b['asset'] === 'USDT') {
+return ['success' => true, 'balance' => (float)$b['balance']];
+}
+}
+return ['success' => false, 'error' => 'USDT balance not found'];
+}
+// Свечи с реального Binance (не testnet)
+    public function getCandles(string $symbol = 'BTCUSDT', string $interval = '15m', int $limit = 4): array
     {
-        return $this->request('DELETE', '/fapi/v1/algoOpenOrders', [
-            'symbol' => $symbol,
-        ]);
-    }
+        $now = time();
+        $key = "{$symbol}_{$interval}_{$limit}";
+        if (($now - $this->slotCacheTs <= 30) && isset($this->slotCandleCache[$key])) {
+            return $this->slotCandleCache[$key];
+        }
 
-    // Отменить ВСЕ открытые ордера по символу (обычные + условные + Algo)
-    public function cancelAllOpenOrders(string $symbol): array
-    {
-        return $this->request('DELETE', '/fapi/v1/allOpenOrders', [
-            'symbol' => $symbol,
-        ]);
-    }
-
-    // Баланс
-    public function getBalance(): array
-    {
-        $result = $this->request('GET', '/fapi/v2/balance');
-        if (!$result['success']) return $result;
-
-        foreach ($result['data'] as $b) {
-            if ($b['asset'] === 'USDT') {
-                return ['success' => true, 'balance' => (float)$b['balance']];
+        // Если запрашивали 4 свечи, а в кэше уже есть 30 или 200 свечей того же ТФ — берём хвост!
+        foreach ([30, 200] as $bigLimit) {
+            $bigKey = "{$symbol}_{$interval}_{$bigLimit}";
+            if (($now - $this->slotCacheTs <= 30) && isset($this->slotCandleCache[$bigKey])) {
+                $slice = array_slice($this->slotCandleCache[$bigKey]['data'], -$limit);
+                return ['success' => true, 'data' => $slice];
             }
         }
 
-        return ['success' => false, 'error' => 'USDT balance not found'];
+        $endpoints = [
+            ['host' => 'api' . '.binance.com',  'path' => '/api/v3/klines'],
+            ['host' => 'fapi' . '.binance.com', 'path' => '/fapi/v1/klines'],
+            ['host' => 'data-api.binance.vision', 'path' => '/api/v3/klines'],
+        ];
+
+        $lastErr = '';
+        foreach ($endpoints as $ep) {
+            $url = 'https://' . $ep['host'] . $ep['path'] . "?symbol={$symbol}&interval={$interval}&limit={$limit}";
+            $res = $this->fastHttp('GET', $url);
+
+            if ($res['ok'] && $res['status'] === 200 && is_array($res['json']) && !empty($res['json'])) {
+                return ['success' => true, 'data' => $res['json']];
+            }
+
+            $lastErr = $ep['host'] . ' -> ' . ($res['error'] ?? ('HTTP ' . ($res['status'] ?? 0)));
+        }
+
+        return ['success' => false, 'error' => $lastErr];
     }
 
-    // Свечи с реального Binance (не testnet)
-    public function getCandles(string $symbol = 'BTCUSDT', string $interval = '15m', int $limit = 4): array
+  private array $slotCandleCache = [];
+    private int   $slotCacheTs     = 0;
+    private       $batchMulti      = null;
+    private array $batchHandles    = [];
+
+    /**
+     * Прогревает и загружает все нужные свечи параллельно через постоянные Keep-Alive сокеты (~0.3 сек).
+     */
+    public function prefetchCandlesBatch(array $requests): void
     {
-        $url = "https://api.binance.com/api/v3/klines?symbol={$symbol}&interval={$interval}&limit={$limit}";
-        try {
-            $response = Http::timeout(15)->get($url);
-            if (!$response->successful()) {
-                return ['success' => false, 'error' => 'HTTP ' . $response->status()];
+        $now = time();
+        if ($now - $this->slotCacheTs > 30) {
+            $this->slotCandleCache = [];
+            $this->slotCacheTs     = $now;
+        }
+
+        if ($this->batchMulti === null) {
+            $this->batchMulti = curl_multi_init();
+        }
+
+        $apiHost = 'data-api.binance.vision';
+        $activeHandles = [];
+
+        foreach ($requests as $req) {
+            [$sym, $tf, $limit] = $req;
+            $key = "{$sym}_{$tf}_{$limit}";
+            if (isset($this->slotCandleCache[$key])) {
+                continue;
             }
-            return ['success' => true, 'data' => $response->json()];
-        } catch (\Throwable $e) {
-            return ['success' => false, 'error' => $e->getMessage()];
+
+            if (!isset($this->batchHandles[$key])) {
+                $url = "https://{$apiHost}/api/v3/klines?symbol={$sym}&interval={$tf}&limit={$limit}";
+                $ch  = curl_init($url);
+                curl_setopt_array($ch, [
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_TIMEOUT        => 4,
+                    CURLOPT_CONNECTTIMEOUT => 2,
+                    CURLOPT_TCP_KEEPALIVE  => 1,
+                    CURLOPT_TCP_KEEPIDLE   => 30,
+                    CURLOPT_TCP_KEEPINTVL  => 15,
+                    CURLOPT_ENCODING       => '',
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+                ]);
+                $this->batchHandles[$key] = $ch;
+            }
+
+            curl_multi_add_handle($this->batchMulti, $this->batchHandles[$key]);
+            $activeHandles[$key] = $this->batchHandles[$key];
+        }
+
+        if (empty($activeHandles)) {
+            return;
+        }
+
+        do {
+            $status = curl_multi_exec($this->batchMulti, $active);
+            if ($active) {
+                curl_multi_select($this->batchMulti, 0.5);
+            }
+        } while ($active && $status == CURLM_OK);
+
+        foreach ($activeHandles as $key => $ch) {
+            $raw  = curl_multi_getcontent($ch);
+            $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($raw !== false && $code === 200) {
+                $json = json_decode($raw, true);
+                if (is_array($json) && !empty($json)) {
+                    $this->slotCandleCache[$key] = ['success' => true, 'data' => $json];
+                }
+            }
+            curl_multi_remove_handle($this->batchMulti, $ch);
         }
     }
 }
